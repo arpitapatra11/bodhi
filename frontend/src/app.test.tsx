@@ -1,0 +1,83 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import App from "./App";
+import { applySettings, loadSettings } from "./a11y";
+import { createPair } from "./api";
+import { FORBIDDEN_PHRASES, verdictCopy } from "./copy";
+import { initialFlow, reduce, type Flow, type FlowEvent } from "./flow";
+import type { Verdict } from "./types";
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
+
+const PAIR = { question_en: "Why?", question_hi: "क्यों?", answer_key: "k", key_terms_en: ["inertia"], source_line: "Inertia line." };
+const run = (events: FlowEvent[]) => events.reduce(reduce, initialFlow);
+const toQuestion: FlowEvent[] = [{ type: "consented", storeAnswers: false }, { type: "pair_ready", passage: "p", pair: PAIR, questionId: "q" }];
+const result = (verdict: Verdict) => ({ verdict, explanation: null });
+
+it("skips Hindi when English is right", () => {
+  expect(run([...toQuestion, { type: "graded", stage: "en", correct: true, result: result("understood") }]).step).toBe("result");
+});
+it("allows one retry, only for a concept gap, without changing the verdict", () => {
+  const wrong: FlowEvent[] = [...toQuestion, { type: "graded", stage: "en", correct: false }, { type: "graded", stage: "hi", correct: false, result: result("concept_gap") }];
+  const done: Flow = run([...wrong, { type: "retry_started" }, { type: "graded", stage: "retry", correct: true }]);
+  expect([done.step, done.result?.verdict, reduce(done, { type: "retry_started" }).step]).toEqual(["done", "concept_gap", "done"]);
+  expect(reduce(run(toQuestion), { type: "retry_started" }).step).toBe("question_en");
+});
+it("restart keeps consent, deletion does not", () => {
+  expect(reduce(run(toQuestion), { type: "restart" }).step).toBe("start");
+  expect(reduce(run(toQuestion), { type: "deleted" }).step).toBe("consent");
+});
+it("copy is kind and has Hindi", () => {
+  for (const c of Object.values(verdictCopy)) {
+    expect(c.titleHi + c.bodyHi).toMatch(/[\u0900-\u097f]/);
+    for (const p of FORBIDDEN_PHRASES) expect(Object.values(c).join(" ").toLowerCase()).not.toContain(p);
+  }
+});
+it("keeps safe display settings", () => {
+  localStorage.setItem("bodhi.a11y", "junk");
+  expect(loadSettings().textScale).toBe(1);
+  const el = document.createElement("div");
+  applySettings({ textScale: 1.5, highContrast: true }, el);
+  expect([el.style.getPropertyValue("--text-scale"), el.dataset.contrast]).toEqual(["1.5", "high"]);
+});
+it("throws ApiError with the status", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 413 })));
+  await expect(createPair("s", "x")).rejects.toMatchObject({ status: 413 });
+});
+
+const type = (label: RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+
+it("walks the language-gap path, logs events in order and deletes", async () => {
+  const events: any[] = [];
+  let grades = 0;
+  const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
+    const body = init.body ? JSON.parse(init.body as string) : null;
+    if (url.endsWith("/api/events")) { events.push(body); return new Response(null, { status: 204 }); }
+    const reply = url.endsWith("/pair") ? PAIR
+      : url.endsWith("/grade") ? { correct: ++grades === 2, note_hi: "" }
+      : url.endsWith("/explain") ? { verdict: "language_gap", explanation: { text_hinglish: "x", term_ladder: [{ term_en: "inertia", everyday_hi: "क", formal_hi: "जड़त्व" }], source_line: "Inertia line.", needs_review: true } }
+      : { deleted: 1 };
+    return new Response(JSON.stringify(reply));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  render(<App />);
+  expect(screen.getByRole("button", { name: "Continue" })).toHaveProperty("disabled", true);
+  fireEvent.click(screen.getByLabelText(/18 or older/));
+  click("Continue");
+  type(/First name/, "A"); type(/Passage/, "p"); click("Ask me a question");
+  await screen.findByText("Why?");
+  type(/Your answer/, "no"); click("Check my answer");
+  await screen.findByText("क्यों?");
+  type(/Your answer/, "हाँ"); click("Check my answer");
+  await screen.findByText("जड़त्व");
+  screen.getByRole("note");
+  click("That is not what happened");
+  await waitFor(() => expect(events.at(-1).type).toBe("dispute"));
+  expect(events.map((e) => e.type)).toEqual(["consent", "question_shown", "answer", "question_shown", "answer", "verdict", "dispute"]);
+  expect(events[2].payload.duration_ms).toBeGreaterThan(0);
+  expect(events[2].payload.answer_text).toBeUndefined();
+  click("Delete my data"); click("Yes, delete it");
+  await screen.findByRole("button", { name: "Continue" });
+  expect(fetchMock.mock.calls.some(([, i]) => i.method === "DELETE")).toBe(true);
+});
