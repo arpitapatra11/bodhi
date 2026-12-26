@@ -1,9 +1,33 @@
-from fastapi import FastAPI
+import csv
+import io
+import json
+import logging
+import secrets
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from google.genai import errors
+from pydantic import BaseModel
 
 from app.config import Settings
+from app.diagnosis import Verdict, classify
+from app.events import Event, EventStore, MemoryEventStore, SessionId, SupabaseEventStore, strip_unconsented
+from app.explain import Explanation, build_explanation
+from app.glossary import load_glossary
+from app.grading import EmptyAnswerError, GradeResult, grade_answer
+from app.llm import GeminiClient, LLMClient, LLMOutputError, LLMResult, TransientLLMError
+from app.metrics import compute_metrics
+from app.models import MAX_PASSAGE_CHARS, QuestionPair
+from app.pairs import PassageTooLongError, generate_pair
 
+log = logging.getLogger("bodhi")
 settings = Settings.from_env()
+GLOSSARY = load_glossary(str(Path(__file__).parent.parent / "data" / "glossary.json"))
+
 app = FastAPI(title="Bodhi")
 app.add_middleware(
     CORSMiddleware,
@@ -13,14 +37,160 @@ app.add_middleware(
 )
 
 
-def get_llm():
-    raise NotImplementedError  # wired up with the first model endpoint (Task 5)
+@lru_cache
+def get_llm() -> LLMClient:
+    if not (settings.gemini_api_key and settings.gemini_model):
+        raise HTTPException(503, "The model is not configured.")
+    return GeminiClient(settings.gemini_api_key, settings.gemini_model)
 
 
-def get_event_store():
-    raise NotImplementedError  # Task 8
+@lru_cache
+def get_event_store() -> EventStore:
+    if settings.supabase_url and settings.supabase_key:
+        return SupabaseEventStore(settings.supabase_url, settings.supabase_key)
+    log.warning("Supabase is not configured: events are kept in memory and lost on restart")
+    return MemoryEventStore()
+
+
+def _fail(status: int, message: str):
+    return lambda request, exc: JSONResponse({"detail": message}, status_code=status)
+
+
+RETRY = "Something went wrong on our side. Please try again."
+for exc in (LLMOutputError, TransientLLMError, errors.APIError):
+    app.add_exception_handler(exc, _fail(502, RETRY))
+app.add_exception_handler(PassageTooLongError,
+                          _fail(413, f"Please paste at most {MAX_PASSAGE_CHARS} characters."))
+app.add_exception_handler(EmptyAnswerError, _fail(422, "Please write an answer first."))
+
+
+class Metered:
+    """Counts tokens across the model calls made by one request."""
+
+    def __init__(self, llm: LLMClient):
+        self.llm, self.calls, self.input_tokens, self.output_tokens = llm, 0, 0, 0
+
+    def generate_json(self, system: str, user: str) -> LLMResult:
+        r = self.llm.generate_json(system, user)
+        self.calls += 1
+        self.input_tokens += r.input_tokens
+        self.output_tokens += r.output_tokens
+        return r
+
+
+def _metered(endpoint: str, session_id: str, llm: LLMClient, store: EventStore, fn):
+    meter = Metered(llm)
+    try:
+        return fn(meter)
+    finally:
+        if meter.calls:
+            try:
+                store.add(Event(session_id=session_id, type="llm_usage", payload={
+                    "endpoint": endpoint,
+                    "input_tokens": meter.input_tokens,
+                    "output_tokens": meter.output_tokens,
+                }))
+            except Exception:  # cost logging must never break a student's request
+                log.exception("could not record llm usage")
+
+
+class PairRequest(BaseModel):
+    session_id: SessionId
+    passage: str
+
+
+class GradeRequest(BaseModel):
+    session_id: SessionId
+    pair: QuestionPair
+    language: Literal["en", "hi"]
+    answer: str
+
+
+class ExplainRequest(BaseModel):
+    session_id: SessionId
+    passage: str
+    pair: QuestionPair
+    en_correct: bool
+    hi_correct: bool | None = None
+
+
+class ExplainResponse(BaseModel):
+    verdict: Verdict
+    explanation: Explanation | None
 
 
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.post("/api/pair")
+def pair_endpoint(body: PairRequest, llm: LLMClient = Depends(get_llm),
+                  store: EventStore = Depends(get_event_store)) -> QuestionPair:
+    return _metered("pair", body.session_id, llm, store,
+                    lambda m: generate_pair(m, body.passage, GLOSSARY))
+
+
+@app.post("/api/grade")
+def grade_endpoint(body: GradeRequest, llm: LLMClient = Depends(get_llm),
+                   store: EventStore = Depends(get_event_store)) -> GradeResult:
+    if len(body.answer) > MAX_PASSAGE_CHARS:
+        raise HTTPException(413, "Please write a shorter answer.")
+    return _metered("grade", body.session_id, llm, store,
+                    lambda m: grade_answer(m, body.pair, body.language, body.answer))
+
+
+@app.post("/api/explain")
+def explain_endpoint(body: ExplainRequest, llm: LLMClient = Depends(get_llm),
+                     store: EventStore = Depends(get_event_store)) -> ExplainResponse:
+    if len(body.passage) > MAX_PASSAGE_CHARS:
+        raise PassageTooLongError()
+    try:
+        verdict = classify(body.en_correct, body.hi_correct)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    if verdict == "understood":
+        return ExplainResponse(verdict=verdict, explanation=None)
+    explanation = _metered("explain", body.session_id, llm, store,
+                           lambda m: build_explanation(m, body.passage, body.pair, verdict, GLOSSARY))
+    return ExplainResponse(verdict=verdict, explanation=explanation)
+
+
+def require_admin(x_admin_token: str = Header("")):
+    if not settings.admin_token or not secrets.compare_digest(
+            x_admin_token.encode(), settings.admin_token.encode()):
+        raise HTTPException(401, "Admin token required.")
+
+
+@app.post("/api/events", status_code=204)
+def add_event(event: Event, store: EventStore = Depends(get_event_store)):
+    if event.type == "llm_usage" or len(json.dumps(event.payload)) > 10_000:
+        raise HTTPException(422, "Event not accepted.")
+    store.add(strip_unconsented(event, store))
+    return Response(status_code=204)
+
+
+@app.get("/api/metrics", dependencies=[Depends(require_admin)])
+def metrics(store: EventStore = Depends(get_event_store)):
+    return compute_metrics(store.list())
+
+
+def _cell(value: str) -> str:
+    # stop spreadsheet apps from running student text as a formula
+    return "'" + value if value.startswith(("=", "+", "-", "@", "\t", "\r")) else value
+
+
+@app.get("/api/events.csv", dependencies=[Depends(require_admin)])
+def events_csv(store: EventStore = Depends(get_event_store)):
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["session_id", "first_name", "type", "payload", "created_at"])
+    for e in store.list():
+        writer.writerow([_cell(e.session_id), _cell(e.first_name), e.type,
+                         json.dumps(e.payload, ensure_ascii=False), e.created_at.isoformat()])
+    return Response(out.getvalue(), media_type="text/csv; charset=utf-8")
+
+
+@app.delete("/api/events/{session_id}")
+def delete_events(session_id: str, store: EventStore = Depends(get_event_store)):
+    return {"deleted": store.delete_session(session_id)}
