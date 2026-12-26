@@ -53,7 +53,10 @@ def get_event_store() -> EventStore:
 
 
 def _fail(status: int, message: str):
-    return lambda request, exc: JSONResponse({"detail": message}, status_code=status)
+    def handler(request, exc):
+        log.error("%s: %s", type(exc).__name__, exc)
+        return JSONResponse({"detail": message}, status_code=status)
+    return handler
 
 
 RETRY = "Something went wrong on our side. Please try again."
