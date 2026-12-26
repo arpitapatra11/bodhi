@@ -1,0 +1,72 @@
+[
+  {
+    "term_en": "force",
+    "everyday_hi": "",
+    "formal_hi": "",
+    "example_en": "A force can change the motion of a body.",
+    "status": "draft"
+  },
+  {
+    "term_en": "mass",
+    "everyday_hi": "",
+    "formal_hi": "",
+    "example_en": "Mass measures how much a body resists acceleration.",
+    "status": "draft"
+  },
+  {
+    "term_en": "acceleration",
+    "everyday_hi": "",
+    "formal_hi": "",
+    "example_en": "Acceleration is the rate of change of velocity.",
+    "status": "draft"
+  },
+  {
+    "term_en": "velocity",
+    "everyday_hi": "",
+    "formal_hi": "",
+    "example_en": "Velocity has both magnitude and direction.",
+    "status": "draft"
+  },
+  {
+    "term_en": "inertia",
+    "everyday_hi": "",
+    "formal_hi": "",
+    "example_en": "Inertia keeps a moving body in motion.",
+    "status": "draft"
+  },
+  {
+    "term_en": "momentum",
+    "everyday_hi": "",
+    "formal_hi": "",
+    "example_en": "Momentum is mass multiplied by velocity.",
+    "status": "draft"
+  },
+  {
+    "term_en": "friction",
+    "everyday_hi": "",
+    "formal_hi": "",
+    "example_en": "Friction opposes relative motion between surfaces.",
+    "status": "draft"
+  },
+  {
+    "term_en": "net force",
+    "everyday_hi": "",
+    "formal_hi": "",
+    "example_en": "A body at constant velocity has zero net force.",
+    "status": "draft"
+  },
+  {
+    "term_en": "equilibrium",
+    "everyday_hi": "",
+    "formal_hi": "",
+    "example_en": "A body in equilibrium has no acceleration.",
+    "status": "draft"
+  },
+  {
+    "term_en": "normal force",
+    "everyday_hi": "",
+    "formal_hi": "",
+    "example_en": "The normal force acts perpendicular to the surface.",
+    "status": "draft"
+  }
+]
