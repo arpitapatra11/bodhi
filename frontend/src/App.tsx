@@ -1,3 +1,4 @@
+import FontToggle from './components/FontToggle';
 import { useEffect, useReducer, useRef, useState } from "react";
 import * as api from "./api";
 import { applySettings, loadSettings, saveSettings, type A11ySettings } from "./a11y";

@@ -41,3 +41,9 @@ blockquote { margin:.25rem 0 0; background:var(--tint); border:var(--bw) solid v
 .reports { display:flex; flex-direction:column; gap:.5rem; margin-top:1.5rem; }
 .error { color:var(--err); font-weight:700; }
 footer { border-top:var(--bw) solid var(--line); padding-top:1rem; display:flex; flex-wrap:wrap; gap:.5rem; }
+:root[data-font="dyslexic"] :is(body, button, input, textarea, select) {
+  font-family: 'OpenDyslexic', 'Noto Sans Devanagari', sans-serif;
+  line-height: 1.8;
+  word-spacing: 0.16em;
+}
+:lang(hi) { letter-spacing: normal; }
