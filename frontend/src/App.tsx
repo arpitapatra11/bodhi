@@ -27,6 +27,8 @@ export default function App() {
   const [draft, setDraft] = useState("");
   const [answers, setAnswers] = useState<Partial<Record<Stage, string>>>({});
   const [sent, setSent] = useState<string[]>([]);
+  const [menu, setMenu] = useState(false);
+  const [soon, setSoon] = useState(false);
   const [named, setNamed] = useState(false);
   const [adult, setAdult] = useState(false);
   const [keep, setKeep] = useState(false);
@@ -102,6 +104,8 @@ export default function App() {
   const starting = flow.step === "start" || flow.step === "consent";
   const tooLong = starting && draft.length > 4000;
   const ready = !busy && !tooLong && !!draft.trim() && (starting ? !!name.trim() : !!stage);
+  const later = () => { setMenu(false); setSoon(true); setTimeout(() => setSoon(false), 2500); };
+  const icon = (d: string) => <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d={d} /></svg>;
   const send = () => { if (ready) starting ? start(name.trim(), draft) : submit(stage!, draft); };
 
   const picker = (
@@ -190,14 +194,25 @@ export default function App() {
             </div>
           </div>
           {(starting || stage) ? (
-            <div className="composer">
-              <textarea aria-label={starting ? t.passage : t.answer} placeholder={starting ? t.passage : t.answer} rows={starting ? 4 : 2} value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
-              <div className="bar">
-                <span className={tooLong ? "error" : "hint"}>{tooLong ? t.tooLong : `${draft.length} / 4000`}</span>
-                <button className="primary send" aria-label={starting ? t.askBtn : t.check} disabled={!ready} onClick={send}>↑</button>
+            <div className="dock">
+              {menu && (
+                <div className="menu">
+                  <button onClick={later}>{icon("M20 11l-8.5 8.5a5 5 0 01-7-7L13 4a3.5 3.5 0 015 5l-8.5 8.5a2 2 0 01-3-3L14 7")}<b>{t.upload}</b><span>{t.uploadSub}</span></button>
+                  <button onClick={later}>{icon("M4 7h16v13H4zM7 4h10")}<b>{t.library}</b><span>{t.librarySub}</span></button>
+                </div>
+              )}
+              <div className="composer">
+                <button className="tool" aria-label={t.add} aria-expanded={menu} onClick={() => setMenu(!menu)}>{icon("M12 5v14M5 12h14")}</button>
+                <textarea aria-label={starting ? t.passage : t.answer} placeholder={starting ? t.passage : t.answer} rows={1} value={draft}
+                  onChange={(e) => setDraft(e.target.value)} onFocus={() => setMenu(false)}
+                  onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
+                <button className="tool" aria-label={t.dictate} title={t.dictate} onClick={later}>{icon("M12 3a3 3 0 00-3 3v6a3 3 0 006 0V6a3 3 0 00-3-3zM5 11a7 7 0 0014 0M12 18v3")}</button>
+                {draft.trim()
+                  ? <button className="primary send" aria-label={starting ? t.askBtn : t.check} disabled={!ready} onClick={send}>{icon("M12 19V5M6 11l6-6 6 6")}</button>
+                  : <button className="primary send" aria-label={t.voice} title={t.voice} onClick={later}>{icon("M4 10v4M8 6v12M12 9v6M16 5v14M20 10v4")}</button>}
               </div>
+              {soon && <p className="hint note" role="status">{t.soon}</p>}
+              {draft.length > 3500 && <p className={"note " + (tooLong ? "error" : "hint")}>{tooLong ? t.tooLong : `${draft.length} / 4000`}</p>}
             </div>
           ) : <div className="composer done"><button className="primary" onClick={restart}>{t.fresh}</button></div>}
         </main>
@@ -214,7 +229,7 @@ export default function App() {
       {flow.step === "consent" && named && (
         <div className="overlay">
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="ct">
-            <div className="modal-head"><h2 id="ct">{t.consentTitle}</h2>{picker}</div>
+            <div className="modal-head"><h2 id="ct">{t.hiName} {name.trim()}, {t.consentTitle}</h2>{picker}</div>
             <p>{t.consent}</p>
             <label><input type="checkbox" checked={adult} onChange={(e) => setAdult(e.target.checked)} />{t.adult}</label>
             <label><input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} />{t.keep}</label>
