@@ -1,0 +1,31 @@
+export type Lang = "en" | "hi";
+const en = {
+  brand: "Bodhi", hello: "Hello, I’m Bodhi", ask: "What are you studying today?",
+  consentTitle: "Before we start",
+  consent: "Bodhi stores your first name, a random session ID, which answers were right or wrong, how long you took and which buttons you pressed. Your passage and answers are sent to Google’s Gemini service to create and check questions. Please do not type personal details.",
+  adult: "I am 18 or older. (required)", keep: "You may also store the text of my answers to improve Bodhi. (optional)", go: "Continue",
+  name: "First name", passage: "Passage, in English", answer: "Your answer", askBtn: "Ask me a question", check: "Check my answer", wait: "Thinking…",
+  tooLong: "Please shorten your passage to 4000 characters.", sameQ: "The same question, now in Hindi.",
+  unsure: "I’m not sure this explanation is fully right. Please check it against your textbook.",
+  source: "From your passage", everyday: "Everyday Hindi", formal: "Formal Hindi",
+  again: "Ask me again", fresh: "New passage", dispute: "That is not what happened", badHindi: "This Hindi looks wrong", unclear: "This question was unclear", noted: "Noted. Thank you.",
+  right: "That’s right this time. Keep going.", notYet: "This idea is worth another look. Reread the line from your passage or ask your teacher.",
+  del: "Delete my data", delQ: "Delete everything stored for this session? This can’t be undone.", yes: "Yes, delete it", no: "Keep it",
+  text: "Text", contrast: "Contrast", language: "Language", failed: "Couldn’t reach Bodhi. Please try again.",
+};
+// TEACHER REVIEW: all Hindi strings
+const hi: typeof en = {
+  brand: "बोधि", hello: "नमस्ते, मैं बोधि हूँ", ask: "आज आप क्या पढ़ रहे हैं?",
+  consentTitle: "शुरू करने से पहले",
+  consent: "बोधि आपका पहला नाम, एक random session ID, कौन से जवाब सही या गलत थे, आपको कितना समय लगा और आपने कौन से button दबाए, यह सब save करता है। सवाल बनाने और जाँचने के लिए आपका passage और जवाब Google की Gemini service को भेजे जाते हैं। कृपया निजी जानकारी न लिखें।",
+  adult: "मेरी उम्र 18 साल या उससे ज़्यादा है। (ज़रूरी)", keep: "बोधि को बेहतर बनाने के लिए आप मेरे जवाबों का text भी save कर सकते हैं। (वैकल्पिक)", go: "आगे बढ़ें",
+  name: "पहला नाम", passage: "Passage (English में)", answer: "आपका जवाब", askBtn: "मुझसे सवाल पूछें", check: "मेरा जवाब जाँचें", wait: "सोच रहा हूँ…",
+  tooLong: "कृपया passage को 4000 characters तक छोटा करें।", sameQ: "वही सवाल, अब Hindi में।",
+  unsure: "मुझे पक्का नहीं है कि यह explanation पूरी तरह सही है। अपनी textbook से मिला लें।",
+  source: "आपके passage से", everyday: "आसान हिन्दी", formal: "औपचारिक हिन्दी",
+  again: "फिर से पूछें", fresh: "नया passage", dispute: "ऐसा नहीं हुआ था", badHindi: "यह हिन्दी गलत लगती है", unclear: "सवाल साफ़ नहीं था", noted: "नोट कर लिया। धन्यवाद।",
+  right: "इस बार सही है। ऐसे ही आगे बढ़ें।", notYet: "इस idea को एक बार और देखिए। अपने passage की line दोबारा पढ़ें या teacher से पूछें।",
+  del: "मेरा data हटाएँ", delQ: "इस session का सारा data हटा दें? इसे वापस नहीं लाया जा सकता।", yes: "हाँ, हटाएँ", no: "रहने दें",
+  text: "Text", contrast: "Contrast", language: "भाषा", failed: "बोधि से संपर्क नहीं हो पाया। फिर से कोशिश करें।",
+};
+export const strings = { en, hi };
