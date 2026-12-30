@@ -36,3 +36,12 @@ export type Length = "tldr" | "standard" | "detailed";
 export type Study = { text: string; questions: { question: string; options: string[]; answer: number }[] };
 export const study = (session_id: string, text: string, action: Action, language: StudyLang, length: Length = "standard") =>
   post<Study>("/api/study", { session_id, text, action, language, length });
+export type Style = "hinglish" | "en" | "hi";
+export type TutorAction = "meaning" | "example" | "why" | "word" | "ask" | "express";
+export type Tutor = {
+  text?: string; tip?: string; terms?: string[]; unsure?: boolean; source?: "passage" | "additional";
+  meaning_here?: string; everyday_meaning?: string; confused_with?: string; exam_use?: string; formal_hi?: string | null;
+  status?: "needs_more" | "needs_correction" | "ok"; starter?: string; missing_points?: string[]; incorrect_points?: string[]; rewrite?: string;
+};
+export const tutor = (body: { session_id: string; passage: string; sentence: string; style: Style; action: TutorAction; input?: string; history?: string[] }) =>
+  post<Tutor>("/api/tutor", body);

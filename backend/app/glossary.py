@@ -1,4 +1,5 @@
 import json
+import re
 from typing import Literal
 
 from pydantic import BaseModel, TypeAdapter, model_validator
@@ -29,5 +30,9 @@ def approved(entries: list[GlossaryEntry]) -> list[GlossaryEntry]:
 
 
 def missing_terms(text: str, terms_en: list[str]) -> list[str]:
-    lowered = text.lower()
-    return [t for t in terms_en if t.lower() not in lowered]
+    def found(term: str) -> bool:
+        # whole words, so "void" is not satisfied by "voidable"; plurals and hyphen/space differences are fine
+        words = r"[\s-]*".join(map(re.escape, re.split(r"[\s-]+", term.strip())))
+        return re.search(rf"(?<![A-Za-z]){words}(?:s|es)?(?![A-Za-z])", text, re.IGNORECASE) is not None
+
+    return [t for t in terms_en if not found(t)]
