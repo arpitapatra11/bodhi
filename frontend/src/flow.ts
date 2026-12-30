@@ -14,10 +14,11 @@ export type FlowEvent =
   | { type: "consented"; storeAnswers: boolean }
   | { type: "pair_ready"; passage: string; pair: QuestionPair; questionId: string }
   | { type: "graded"; stage: Stage; correct: boolean; result?: ExplainResponse }
-  | { type: "retry_started" } | { type: "dispute" } | { type: "restart" } | { type: "deleted" };
+  | { type: "open"; flow: Flow } | { type: "retry_started" } | { type: "dispute" } | { type: "restart" } | { type: "deleted" };
 
 export function reduce(s: Flow, e: FlowEvent): Flow {
   switch (e.type) {
+    case "open": return s.step === "consent" ? s : e.flow;
     case "consented": return s.step === "consent" ? { ...s, step: "start", storeAnswers: e.storeAnswers } : s;
     case "pair_ready": return s.step === "start" ? { ...s, step: "question_en", passage: e.passage, pair: e.pair, questionId: e.questionId } : s;
     case "graded":

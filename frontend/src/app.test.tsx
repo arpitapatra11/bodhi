@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import App from "./App";
 import { applySettings, loadSettings } from "./a11y";
 import { createPair } from "./api";
+import { reflow } from "./text";
 import { FORBIDDEN_PHRASES, verdictCopy } from "./copy";
 import { initialFlow, reduce, type Flow, type FlowEvent } from "./flow";
 import type { Verdict } from "./types";
@@ -40,6 +41,15 @@ it("keeps safe display settings", () => {
   applySettings({ textScale: 1.5, highContrast: true }, el);
   expect([el.style.getPropertyValue("--text-scale"), el.dataset.contrast]).toEqual(["1.5", "high"]);
 });
+it("rejoins PDF line breaks but keeps paragraphs", () => {
+  expect(reflow("an organ-\nism and\nits  home\n\nNext")).toBe("an organism and its home\n\nNext");
+});
+it("remembers and applies the reading font", () => {
+  localStorage.setItem("bodhi.a11y", JSON.stringify({ textScale: 1, highContrast: false, readingFont: true }));
+  const el = document.createElement("div");
+  applySettings(loadSettings(), el);
+  expect(el.dataset.font).toBe("dyslexic");
+});
 it("throws ApiError with the status", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 413 })));
   await expect(createPair("s", "x")).rejects.toMatchObject({ status: 413 });
@@ -62,10 +72,11 @@ it("walks the language-gap path, logs events in order and deletes", async () => 
   });
   vi.stubGlobal("fetch", fetchMock);
   render(<App />);
+  type(/First name/, "A"); click("Next");
   expect(screen.getByRole("button", { name: "Continue" })).toHaveProperty("disabled", true);
   fireEvent.click(screen.getByLabelText(/18 or older/));
   click("Continue");
-  type(/First name/, "A"); type(/Passage/, "p"); click("Ask me a question");
+  type(/Passage/, "p"); click("Ask me a question");
   await screen.findByText("Why?");
   type(/Your answer/, "no"); click("Check my answer");
   await screen.findByText("क्यों?");
@@ -77,7 +88,8 @@ it("walks the language-gap path, logs events in order and deletes", async () => 
   expect(events.map((e) => e.type)).toEqual(["consent", "question_shown", "answer", "question_shown", "answer", "verdict", "dispute"]);
   expect(events[2].payload.duration_ms).toBeGreaterThan(0);
   expect(events[2].payload.answer_text).toBeUndefined();
-  click("Delete my data"); click("Yes, delete it");
-  await screen.findByRole("button", { name: "Continue" });
+  expect(screen.getAllByText("Inertia").length).toBeGreaterThan(1);
+  click("More"); click("Delete my data"); click("Yes, delete it");
+  await screen.findByRole("button", { name: "Next" });
   expect(fetchMock.mock.calls.some(([, i]) => i.method === "DELETE")).toBe(true);
 });

@@ -1,4 +1,4 @@
-export interface A11ySettings { textScale: 1 | 1.25 | 1.5; highContrast: boolean }
+export interface A11ySettings { textScale: 1 | 1.25 | 1.5; highContrast: boolean; readingFont?: boolean }
 export const defaultSettings: A11ySettings = { textScale: 1, highContrast: false };
 const KEY = "bodhi.a11y";
 
@@ -14,5 +14,6 @@ export function saveSettings(s: A11ySettings): void {
 }
 export function applySettings(s: A11ySettings, root: HTMLElement = document.documentElement): void {
   root.style.setProperty("--text-scale", String(s.textScale));
+  root.dataset.font = s.readingFont ? "dyslexic" : "";
   root.dataset.contrast = s.highContrast ? "high" : "normal";
 }

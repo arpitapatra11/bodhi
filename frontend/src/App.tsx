@@ -1,14 +1,13 @@
-import FontToggle from './components/FontToggle';
 import { useEffect, useReducer, useRef, useState } from "react";
 import * as api from "./api";
 import { applySettings, loadSettings, saveSettings, type A11ySettings } from "./a11y";
-import ConsentScreen from "./components/ConsentScreen";
-import QuestionScreen from "./components/QuestionScreen";
-import ResultScreen from "./components/ResultScreen";
-import StartScreen from "./components/StartScreen";
-import { initialFlow, reduce } from "./flow";
+import { chatTitle, reflow } from "./text";
+import { verdictCopy } from "./copy";
+import { strings, type Lang } from "./i18n";
+import { initialFlow, reduce, type Flow } from "./flow";
 import type { EventType, Stage } from "./types";
 
+type Chat = { id: string; flow: Flow; answers: Partial<Record<Stage, string>>; pinned: boolean };
 const KEY = "bodhi.session";
 function sessionId(): string {
   try {
@@ -26,12 +25,33 @@ export default function App() {
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [settings, setSettings] = useState(loadSettings);
+  const [lang, setLang] = useState<Lang>("en");
+  const [draft, setDraft] = useState("");
+  const [answers, setAnswers] = useState<Partial<Record<Stage, string>>>({});
+  const [sent, setSent] = useState<string[]>([]);
+  // shortcut: chats live only until the page is closed; persisting them needs consent copy for on-device storage
+  const [chats, setChats] = useState<Chat[]>([]);
+  const [side, setSide] = useState(() => window.innerWidth > 736);
+  const [more, setMore] = useState(false);
+  const [query, setQuery] = useState<string | null>(null);
+  const [pending, setPending] = useState("");
+  const [big, setBig] = useState(false);
+  const [full, setFull] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [soon, setSoon] = useState(false);
+  const [named, setNamed] = useState(false);
+  const [adult, setAdult] = useState(false);
+  const [keep, setKeep] = useState(false);
+  const end = useRef<HTMLDivElement>(null);
+  const shownKey = useRef("");
+  const t = strings[lang];
   const queue = useRef(Promise.resolve());
   const durations = useRef<Record<string, number>>({});
   const shownAt = useRef(0);
 
   useEffect(() => applySettings(settings), [settings]);
-  useEffect(() => { window.scrollTo?.(0, 0); }, [flow.step]);
+  useEffect(() => { document.documentElement.lang = lang; }, [lang]);
+  useEffect(() => { end.current?.scrollIntoView?.({ block: "end" }); }, [flow.step, busy, error]);
   const change = (s: A11ySettings) => { setSettings(s); saveSettings(s); };
 
   // events go one at a time so they arrive in order; a lost event never blocks the student
@@ -41,23 +61,26 @@ export default function App() {
       .catch(() => {});
   };
   const run = async (work: () => Promise<void>) => {
-    setBusy(true); setError("");
+    setBusy(true); setError(""); setBig(false); setMenu(false);
     try { await work(); }
-    catch (e) { setError(e instanceof api.ApiError ? e.message : "Couldn’t reach Bodhi. Check your connection and try again."); }
-    finally { setBusy(false); }
+    catch (e) { setError(e instanceof api.ApiError && lang === "en" ? e.message : t.failed); }
+    finally { setBusy(false); setPending(""); }
   };
 
   const start = (firstName: string, passage: string) => run(async () => {
+    setPending(passage); setFull(false);
     setName(firstName);
     const pair = await api.createPair(session, passage);
     durations.current = {};
     dispatch({ type: "pair_ready", passage, pair, questionId: crypto.randomUUID() });
+    setDraft(""); setAnswers({}); setSent([]);
   });
 
   const submit = (stage: Stage, answer: string) => run(async () => {
     const pair = flow.pair!;
+    setPending(answer);
     // time the first submit only, so a failed request does not count model waiting
-    const duration_ms = (durations.current[stage] ??= Math.max(1, Math.round(performance.now() - shownAt.current)));
+    const duration_ms = (durations.current[flow.questionId + stage] ??= Math.max(1, Math.round(performance.now() - shownAt.current)));
     const { correct } = await api.gradeAnswer(session, pair, stage === "hi" ? "hi" : "en", answer);
     const done = stage === "hi" || (stage === "en" && correct);
     const result = done
@@ -66,62 +89,236 @@ export default function App() {
     log("answer", { question_id: flow.questionId, stage, correct, duration_ms, ...(flow.storeAnswers && { answer_text: answer }) });
     if (result) log("verdict", { question_id: flow.questionId, verdict: result.verdict });
     dispatch({ type: "graded", stage, correct, result });
+    setAnswers((a) => ({ ...a, [stage]: answer })); setDraft("");
   });
 
   const remove = () => run(async () => {
     await queue.current;
     await api.deleteMyData(session);
     try { localStorage.removeItem(KEY); } catch { /* nothing stored */ }
-    setSession(sessionId()); setName(""); setConfirming(false);
+    setSession(sessionId()); setName(""); setConfirming(false); setDraft(""); setAnswers({}); setAdult(false); setKeep(false); setChats([]); setMore(false); setNamed(false);
     dispatch({ type: "deleted" });
   });
 
   const stage: Stage | null = flow.step === "question_en" ? "en" : flow.step === "question_hi" ? "hi" : flow.step === "retry" ? "retry" : null;
   const report = (type: EventType) => () => log(type, { question_id: flow.questionId });
 
+
+  useEffect(() => {
+    const key = flow.questionId + stage;
+    if (!stage || shownKey.current === key) return;
+    shownKey.current = key;
+    shownAt.current = performance.now();
+    log("question_shown", { question_id: flow.questionId, stage });
+  }, [stage, flow.questionId]);
+
+  useEffect(() => {
+    if (!flow.pair) return;
+    setChats((all) => all.some((c) => c.id === flow.questionId)
+      ? all.map((c) => (c.id === flow.questionId ? { ...c, flow, answers } : c))
+      : [{ id: flow.questionId, flow, answers, pinned: false }, ...all]);
+  }, [flow, answers]);
+
+  const restart = () => { dispatch({ type: "restart" }); setDraft(""); setAnswers({}); setSent([]); setError(""); };
+  const starting = flow.step === "start" || flow.step === "consent";
+  const tooLong = starting && draft.length > 4000;
+  const ready = !busy && !tooLong && !!draft.trim() && (starting ? !!name.trim() : !!stage);
+  const later = () => { setMenu(false); setSoon(true); setTimeout(() => setSoon(false), 2500); };
+  const icon = (d: string) => <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d={d} /></svg>;
+  const welcome = starting && !pending;
+  const passage = flow.passage || pending;
+  const long = passage.length > 300;
+  const narrowClose = () => { if (window.innerWidth <= 736) setSide(false); };
+  const open = (c: Chat) => { dispatch({ type: "open", flow: c.flow }); setAnswers(c.answers); setDraft(""); setSent([]); setError(""); setFull(false); narrowClose(); };
+  const title = flow.pair ? chatTitle(flow.pair.key_terms_en) : "";
+  const list = (label: string, pinned: boolean) => {
+    const items = chats.filter((c) => c.pinned === pinned && chatTitle(c.flow.pair!.key_terms_en).toLowerCase().includes((query ?? "").toLowerCase()));
+    return (
+      <>
+        <h3>{label}</h3>
+        {items.map((c) => (
+          <div key={c.id} className={c.id === flow.questionId ? "chat on" : "chat"}>
+            <button disabled={busy} onClick={() => open(c)}>{chatTitle(c.flow.pair!.key_terms_en)}</button>
+            <button className="pin" aria-label={pinned ? t.unpin : t.pin} title={pinned ? t.unpin : t.pin} onClick={() => setChats(chats.map((x) => (x.id === c.id ? { ...x, pinned: !pinned } : x)))}>{pinned ? "★" : "☆"}</button>
+          </div>
+        ))}
+        {!pinned && !chats.length && <p className="hint">{t.noChats}</p>}
+      </>
+    );
+  };
+  const send = () => { if (ready) starting ? start(name.trim(), draft) : submit(stage!, draft); };
+
+  const picker = (
+    <select aria-label={t.language} value={lang} onChange={(e) => setLang(e.target.value as Lang)}>
+      <option value="en">English</option>
+      <option value="hi">हिन्दी</option>
+    </select>
+  );
+  const me = (text?: string) => text && <div className="me">{text}</div>;
+  const bot = (text: string, l: Lang) => <p className="bot question" lang={l}>{text}</p>;
+  const result = flow.result;
+  const copy = result && verdictCopy[result.verdict];
+  const ex = result?.explanation;
+  const reports: [EventType, string][] = [["dispute", t.dispute], ["report_hindi", t.badHindi], ["report_unclear", t.unclear]];
+
   return (
-    <div className="page">
-      <header>
-        <span className="brand">Bodhi <span lang="hi">बोधि</span></span>
-        <div role="group" aria-label="Display settings">
-          <button aria-label={`Text size ${settings.textScale}x, change`} onClick={() => change({ ...settings, textScale: settings.textScale === 1 ? 1.25 : settings.textScale === 1.25 ? 1.5 : 1 })}>Text {settings.textScale}x</button>
-          <button aria-pressed={settings.highContrast} onClick={() => change({ ...settings, highContrast: !settings.highContrast })}>Contrast</button>
+    <>
+      <div className={side ? "shell" : "shell closed"} {...((flow.step === "consent" ? { inert: "" } : {}) as object)}>
+        {side && (
+          <aside>
+            <div className="side-top">
+              <span className="brand">{t.brand}</span>
+              <button className="tool" aria-label={t.search} onClick={() => setQuery(query === null ? "" : null)}>{icon("M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l4 4")}</button>
+              <button className="tool" aria-label={t.side} onClick={() => setSide(false)}>{icon("M4 5h16v14H4zM9 5v14")}</button>
+            </div>
+            {query !== null && <input className="search" autoFocus aria-label={t.search} placeholder={t.search} value={query} onChange={(e) => setQuery(e.target.value)} />}
+            <nav>
+              <button disabled={busy} onClick={() => { restart(); narrowClose(); }}>{icon("M12 5H5v14h14v-7M17 4l3 3-9 9H8v-3z")}{t.fresh}</button>
+              <button onClick={later}>{icon("M5 4v16M10 4v16M14 5l5 15")}{t.lib}</button>
+              <button aria-expanded={more} onClick={() => setMore(!more)}>{icon("M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM14 14h5v5h-5z")}{t.moreNav}</button>
+              {more && (
+                <div className="sub">
+                  <button onClick={() => change({ ...settings, textScale: settings.textScale === 1 ? 1.25 : settings.textScale === 1.25 ? 1.5 : 1 })}>{t.text} {settings.textScale}x</button>
+                  <button aria-pressed={settings.highContrast} onClick={() => change({ ...settings, highContrast: !settings.highContrast })}>{t.contrast}</button>
+                  <button aria-pressed={!!settings.readingFont} onClick={() => change({ ...settings, readingFont: !settings.readingFont })}>{t.font}</button>
+                  {confirming ? (
+                    <>
+                      <p>{t.delQ}</p>
+                      <button className="danger" disabled={busy} onClick={remove}>{t.yes}</button>
+                      <button onClick={() => setConfirming(false)}>{t.no}</button>
+                    </>
+                  ) : <button disabled={busy} onClick={() => setConfirming(true)}>{t.del}</button>}
+                </div>
+              )}
+            </nav>
+            <div className="history">
+              {chats.some((c) => c.pinned) && list(t.pinned, true)}
+              {list(t.recents, false)}
+            </div>
+            {name.trim() && (
+              <div className="user">
+                <i aria-hidden="true">{name.trim().slice(0, 2).toUpperCase()}</i>
+                <span>{name.trim()}<small>{t.student}</small></span>
+              </div>
+            )}
+          </aside>
+        )}
+        <main className={welcome ? "empty" : ""}>
+          <header>
+            {!side && <button className="tool" aria-label={t.side} onClick={() => setSide(true)}>{icon("M4 5h16v14H4zM9 5v14")}</button>}
+            <span className="title">{title}</span>
+            {picker}
+          </header>
+          <div className="scroll">
+            <div className="column" aria-live="polite">
+              {welcome ? (
+                <div className="welcome">
+                  <div className="orb" aria-hidden="true" />
+                  <p>{named ? `${t.greet}, ${name.trim()}` : t.hello}</p>
+                  <h1>{t.ask}</h1>
+                </div>
+              ) : (
+                <>
+                  <div className="me">
+                    {long && !full ? passage.slice(0, 300).trimEnd() + "…" : passage}
+                    {long && <button className="more" aria-expanded={full} onClick={() => setFull(!full)}>{full ? t.less + " ˄" : t.more + " ˅"}</button>}
+                  </div>
+                  {flow.pair && <>
+                  {bot(flow.pair.question_en, "en")}
+                  {me(answers.en)}
+                  {flow.enCorrect === false && <><p className="hint">{t.sameQ}</p>{bot(flow.pair!.question_hi, "hi")}{me(answers.hi)}</>}
+                  {result && copy && (
+                    <div className="bot">
+                      <h2 className={result.verdict}>{lang === "hi" ? copy.titleHi : copy.titleEn}</h2>
+                      <p>{lang === "hi" ? copy.bodyHi : copy.bodyEn}</p>
+                      {ex && (
+                        <>
+                          {ex.needs_review && <p className="unsure" role="note">{t.unsure}</p>}
+                          <p className="pre">{ex.text_hinglish}</p>
+                          {ex.term_ladder.map((x) => (
+                            <dl key={x.term_en}>
+                              <dt>English</dt><dd><strong>{x.term_en}</strong></dd>
+                              <dt>{t.everyday}</dt><dd lang="hi">{x.everyday_hi}</dd>
+                              <dt>{t.formal}</dt><dd lang="hi">{x.formal_hi}</dd>
+                            </dl>
+                          ))}
+                          <p className="hint">{t.source}</p>
+                          <blockquote>{ex.source_line}</blockquote>
+                        </>
+                      )}
+                      <div className="chips">
+                        {flow.step === "result" && result.verdict === "concept_gap" && <button className="primary" onClick={() => dispatch({ type: "retry_started" })}>{t.again}</button>}
+                        {reports.map(([type, label]) => (
+                          <button key={type} disabled={sent.includes(type)} onClick={() => { setSent([...sent, type]); report(type)(); if (type === "dispute") dispatch({ type: "dispute" }); }}>{label}</button>
+                        ))}
+                      </div>
+                      {sent.length > 0 && <p className="hint" role="status">{t.noted}</p>}
+                    </div>
+                  )}
+                  {(flow.step === "retry" || flow.step === "done") && bot(flow.pair!.question_en, "en")}
+                  {me(answers.retry)}
+                  {flow.step === "done" && <p className="bot">{flow.retryCorrect ? t.right : t.notYet}</p>}
+                  {me(pending)}
+                  </>}
+                </>
+              )}
+              {busy && <p className="thinking" role="status"><i aria-hidden="true" />{t.thinking}</p>}
+              {error && <p className="error" role="alert">{error}</p>}
+              <div ref={end} />
+            </div>
+          </div>
+          {(starting || stage) ? (
+            <div className={big ? "dock big" : "dock"} onKeyDown={(e) => { if (e.key === "Escape") { setBig(false); setMenu(false); } }}>
+              {menu && (
+                <div className="menu">
+                  <button onClick={later}>{icon("M20 11l-8.5 8.5a5 5 0 01-7-7L13 4a3.5 3.5 0 015 5l-8.5 8.5a2 2 0 01-3-3L14 7")}<b>{t.upload}</b><span>{t.uploadSub}</span></button>
+                  <button onClick={later}>{icon("M4 7h16v13H4zM7 4h10")}<b>{t.library}</b><span>{t.librarySub}</span></button>
+                </div>
+              )}
+              <div className={!pending && (big || draft.length > 200) ? "composer tall" : "composer"}>
+                <button className="tool" aria-label={t.add} aria-expanded={menu} onClick={() => setMenu(!menu)}>{icon("M12 5v14M5 12h14")}</button>
+                <textarea aria-label={starting ? t.passage : t.answer} placeholder={starting ? t.passage : t.answer} rows={1} value={pending ? "" : draft}
+                  onChange={(e) => setDraft(e.target.value)} onFocus={() => setMenu(false)}
+                  onPaste={(e) => {
+                    const text = e.clipboardData.getData("text");
+                    if (!starting || !text.includes("\n")) return;
+                    e.preventDefault();
+                    const { selectionStart: a, selectionEnd: b } = e.currentTarget;
+                    setDraft(draft.slice(0, a) + reflow(text) + draft.slice(b));
+                  }}
+                  onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
+                <button className="tool" aria-label={t.dictate} title={t.dictate} onClick={later}>{icon("M12 3a3 3 0 00-3 3v6a3 3 0 006 0V6a3 3 0 00-3-3zM5 11a7 7 0 0014 0M12 18v3")}</button>
+                {!pending && (big || draft.length > 200) && <button className="tool grow" aria-label={big ? t.shrink : t.expand} title={big ? t.shrink : t.expand} onClick={() => setBig(!big)}>{icon(big ? "M20 4l-6 6M14 5v5h5M4 20l6-6M5 14h5v5" : "M14 10l6-6M15 4h5v5M10 14l-6 6M4 15v5h5")}</button>}
+                {draft.trim() && !pending
+                  ? <button className="primary send" aria-label={starting ? t.askBtn : t.check} disabled={!ready} onClick={send}>{icon("M12 19V5M6 11l6-6 6 6")}</button>
+                  : <button className="primary send" aria-label={t.voice} title={t.voice} onClick={later}>{icon("M4 10v4M8 6v12M12 9v6M16 5v14M20 10v4")}</button>}
+              </div>
+              {soon && <p className="hint note" role="status">{t.soon}</p>}
+              {draft.length > 3500 && <p className={"note " + (tooLong ? "error" : "hint")}>{tooLong ? t.tooLong : `${draft.length} / 4000`}</p>}
+            </div>
+          ) : <div className="composer done"><button className="primary" onClick={restart}>{t.fresh}</button></div>}
+        </main>
+      </div>
+      {flow.step === "consent" && !named && (
+        <div className="overlay">
+          <form className="modal" role="dialog" aria-modal="true" aria-labelledby="nt" onSubmit={(e) => { e.preventDefault(); if (name.trim()) setNamed(true); }}>
+            <div className="modal-head"><h2 id="nt">{t.hello}</h2>{picker}</div>
+            <label className="field">{t.name}<input autoFocus maxLength={60} autoComplete="given-name" value={name} onChange={(e) => setName(e.target.value)} /></label>
+            <button className="primary" disabled={!name.trim()}>{t.next}</button>
+          </form>
         </div>
-      </header>
-      <main>
-        {flow.step === "consent" && <ConsentScreen onContinue={(storeAnswers) => { log("consent", { store_answers: storeAnswers }, ""); dispatch({ type: "consented", storeAnswers }); }} />}
-        {flow.step === "start" && <StartScreen busy={busy} onStart={start} />}
-        {stage && (
-          <QuestionScreen key={stage} busy={busy} lang={stage === "hi" ? "hi" : "en"} passage={flow.passage}
-            question={stage === "hi" ? flow.pair!.question_hi : flow.pair!.question_en}
-            onShown={() => { shownAt.current = performance.now(); log("question_shown", { question_id: flow.questionId, stage }); }}
-            onSubmit={(a) => submit(stage, a)} />
-        )}
-        {flow.step === "result" && flow.result && (
-          <ResultScreen verdict={flow.result.verdict} explanation={flow.result.explanation}
-            onRetry={flow.result.verdict === "concept_gap" ? () => dispatch({ type: "retry_started" }) : undefined}
-            onDispute={() => { report("dispute")(); dispatch({ type: "dispute" }); }}
-            onReportHindi={report("report_hindi")} onReportUnclear={report("report_unclear")}
-            onRestart={() => dispatch({ type: "restart" })} />
-        )}
-        {flow.step === "done" && (
-          <>
-            <h1>{flow.retryCorrect ? "That’s right this time" : "This idea is worth another look"}</h1>
-            <p>{flow.retryCorrect ? "The new explanation worked. Keep going." : "Some ideas take a few passes. Reread the line from your passage or ask your teacher."}</p>
-            <button className="primary" onClick={() => dispatch({ type: "restart" })}>Try another passage</button>
-          </>
-        )}
-        {error && <p className="error" role="alert">{error}</p>}
-      </main>
-      <footer>
-        {confirming ? (
-          <>
-            <p>Delete everything Bodhi has stored for this session? This can’t be undone.</p>
-            <button className="danger" disabled={busy} onClick={remove}>Yes, delete it</button>
-            <button onClick={() => setConfirming(false)}>Keep it</button>
-          </>
-        ) : <button className="quiet" disabled={busy} onClick={() => setConfirming(true)}>Delete my data</button>}
-      </footer>
-    </div>
+      )}
+      {flow.step === "consent" && named && (
+        <div className="overlay">
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="ct">
+            <div className="modal-head"><h2 id="ct">{t.hiName} {name.trim()}, {t.consentTitle}</h2>{picker}</div>
+            <p>{t.consent}</p>
+            <label><input type="checkbox" checked={adult} onChange={(e) => setAdult(e.target.checked)} />{t.adult}</label>
+            <label><input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} />{t.keep}</label>
+            <button className="primary" disabled={!adult} onClick={() => { log("consent", { store_answers: keep }, ""); dispatch({ type: "consented", storeAnswers: keep }); }}>{t.go}</button>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
