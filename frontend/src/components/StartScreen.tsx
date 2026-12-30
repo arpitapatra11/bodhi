@@ -8,7 +8,9 @@ export default function StartScreen({ onStart, busy }: { onStart(firstName: stri
   const tooLong = passage.length > MAX;
   return (
     <>
-      <h1>Paste what you’re studying</h1>
+      <div className="orb" aria-hidden="true" />
+      <p className="hello">{name.trim() ? `Hello, ${name.trim()}` : "Hello, I’m Bodhi"}</p>
+      <h1>What are you studying today?</h1>
       <label>First name<input value={name} maxLength={60} autoComplete="given-name" onChange={(e) => setName(e.target.value)} /></label>
       <label>Passage, in English<textarea rows={9} value={passage} aria-invalid={tooLong} aria-describedby="count" onChange={(e) => setPassage(e.target.value)} /></label>
       <p id="count" className={tooLong ? "error" : "hint"} role={tooLong ? "alert" : undefined}>

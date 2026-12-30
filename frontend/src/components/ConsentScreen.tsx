@@ -5,6 +5,8 @@ export default function ConsentScreen({ onContinue }: { onContinue(storeAnswers:
   const [store, setStore] = useState(false);
   return (
     <>
+      <div className="orb" aria-hidden="true" />
+      <p className="hello">Hello, I’m Bodhi</p>
       <h1>Stuck on the English, or on the idea?</h1>
       <p lang="hi" className="sub">अटके English पर हैं, या idea पर?</p>
       <p>Bodhi stores your first name, a random session ID, which answers were right or wrong, how long you took and which buttons you pressed. Your passage and answers are sent to Google’s Gemini service to create and check questions. Please do not type personal details.</p>
