@@ -27,6 +27,7 @@ export default function App() {
   const [draft, setDraft] = useState("");
   const [answers, setAnswers] = useState<Partial<Record<Stage, string>>>({});
   const [sent, setSent] = useState<string[]>([]);
+  const [named, setNamed] = useState(false);
   const [adult, setAdult] = useState(false);
   const [keep, setKeep] = useState(false);
   const end = useRef<HTMLDivElement>(null);
@@ -81,7 +82,7 @@ export default function App() {
     await queue.current;
     await api.deleteMyData(session);
     try { localStorage.removeItem(KEY); } catch { /* nothing stored */ }
-    setSession(sessionId()); setName(""); setConfirming(false); setDraft(""); setAnswers({}); setAdult(false); setKeep(false);
+    setSession(sessionId()); setName(""); setConfirming(false); setDraft(""); setAnswers({}); setAdult(false); setKeep(false); setNamed(false);
     dispatch({ type: "deleted" });
   });
 
@@ -141,7 +142,7 @@ export default function App() {
               {starting ? (
                 <div className="welcome">
                   <div className="orb" aria-hidden="true" />
-                  <p>{name.trim() ? name.trim() : t.hello}</p>
+                  <p>{named ? `${t.greet}, ${name.trim()}` : t.hello}</p>
                   <h1>{t.ask}</h1>
                 </div>
               ) : (
@@ -190,7 +191,6 @@ export default function App() {
           </div>
           {(starting || stage) ? (
             <div className="composer">
-              {starting && <input aria-label={t.name} placeholder={t.name} maxLength={60} value={name} onChange={(e) => setName(e.target.value)} />}
               <textarea aria-label={starting ? t.passage : t.answer} placeholder={starting ? t.passage : t.answer} rows={starting ? 4 : 2} value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
@@ -202,7 +202,16 @@ export default function App() {
           ) : <div className="composer done"><button className="primary" onClick={restart}>{t.fresh}</button></div>}
         </main>
       </div>
-      {flow.step === "consent" && (
+      {flow.step === "consent" && !named && (
+        <div className="overlay">
+          <form className="modal" role="dialog" aria-modal="true" aria-labelledby="nt" onSubmit={(e) => { e.preventDefault(); if (name.trim()) setNamed(true); }}>
+            <div className="modal-head"><h2 id="nt">{t.hello}</h2>{picker}</div>
+            <label className="field">{t.name}<input autoFocus maxLength={60} autoComplete="given-name" value={name} onChange={(e) => setName(e.target.value)} /></label>
+            <button className="primary" disabled={!name.trim()}>{t.next}</button>
+          </form>
+        </div>
+      )}
+      {flow.step === "consent" && named && (
         <div className="overlay">
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="ct">
             <div className="modal-head"><h2 id="ct">{t.consentTitle}</h2>{picker}</div>

@@ -62,10 +62,11 @@ it("walks the language-gap path, logs events in order and deletes", async () => 
   });
   vi.stubGlobal("fetch", fetchMock);
   render(<App />);
+  type(/First name/, "A"); click("Next");
   expect(screen.getByRole("button", { name: "Continue" })).toHaveProperty("disabled", true);
   fireEvent.click(screen.getByLabelText(/18 or older/));
   click("Continue");
-  type(/First name/, "A"); type(/Passage/, "p"); click("Ask me a question");
+  type(/Passage/, "p"); click("Ask me a question");
   await screen.findByText("Why?");
   type(/Your answer/, "no"); click("Check my answer");
   await screen.findByText("क्यों?");
@@ -78,6 +79,6 @@ it("walks the language-gap path, logs events in order and deletes", async () => 
   expect(events[2].payload.duration_ms).toBeGreaterThan(0);
   expect(events[2].payload.answer_text).toBeUndefined();
   click("Delete my data"); click("Yes, delete it");
-  await screen.findByRole("button", { name: "Continue" });
+  await screen.findByRole("button", { name: "Next" });
   expect(fetchMock.mock.calls.some(([, i]) => i.method === "DELETE")).toBe(true);
 });
