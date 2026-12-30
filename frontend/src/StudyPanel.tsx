@@ -1,0 +1,59 @@
+import { useState } from "react";
+import * as api from "./api";
+import type { strings, Lang } from "./i18n";
+
+type T = (typeof strings)[Lang];
+const langs: [api.StudyLang, string][] = [["en", "English"], ["hi", "हिन्दी"], ["hinglish", "Hinglish"]];
+
+function Quiz({ questions, t }: { questions: api.Study["questions"]; t: T }) {
+  const [picked, setPicked] = useState<Record<number, number>>({});
+  return <>{questions.map((q, i) => (
+    <div key={i} className="bot">
+      <p>{q.question}</p>
+      <div className="chips">{q.options.map((o, j) => <button key={j} aria-pressed={picked[i] === j} disabled={i in picked && picked[i] !== j} onClick={() => setPicked({ ...picked, [i]: j })}>{o}</button>)}</div>
+      {i in picked && <p className="hint" role="status">{picked[i] === q.answer ? t.correct : `${t.answerIs} ${q.options[q.answer]}`}</p>}
+    </div>
+  ))}</>;
+}
+
+// actions, then a language, then the result
+export default function StudyPanel({ text, session, t, only, onAsk }: { text: string; session: string; t: T; only?: api.Action; onAsk?: () => void }) {
+  const [action, setAction] = useState<api.Action | undefined>(only);
+  const [out, setOut] = useState<api.Study>();
+  const [state, setState] = useState<"" | "busy" | "failed">("");
+  const run = async (language: api.StudyLang) => {
+    setState("busy"); setOut(undefined);
+    try { setOut(await api.study(session, text, action!, language)); setState(""); }
+    catch { setState("failed"); }
+  };
+  const actions: [api.Action, string][] = [["notes", t.notes], ["summarise", t.summarise], ["quiz", t.quiz], ["explain", t.explain]];
+  const off = state === "busy" || !text.trim() || text.length > 4000;
+  return (
+    <div className="bot">
+      {!only && <div className="chips">
+        {actions.map(([a, label]) => <button key={a} aria-pressed={action === a} disabled={state === "busy"} onClick={() => { setAction(a); setOut(undefined); setState(""); }}>{label}</button>)}
+        {onAsk && <button onClick={onAsk}>{t.askBtn}</button>}
+      </div>}
+      {action && <><p className="hint">{t.chooseLang}</p>
+        <div className="chips">{langs.map(([l, label]) => <button key={l} disabled={off} onClick={() => run(l)}>{label}</button>)}</div></>}
+      {text.length > 4000 && <p className="error">{t.tooLong}</p>}
+      {state === "busy" && <p className="thinking" role="status"><i aria-hidden="true" />{t.thinking}</p>}
+      {state === "failed" && <p className="error" role="alert">{t.failed}</p>}
+      {out && (action === "quiz" ? <Quiz key={out.questions[0]?.question} questions={out.questions} t={t} />
+        : only === "notes" ? <NotesOut initial={out.text} t={t} />
+        : <p className="pre">{out.text}</p>)}
+    </div>
+  );
+}
+
+function NotesOut({ initial, t }: { initial: string; t: T }) {
+  const [text, setText] = useState(initial);
+  const download = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+    a.download = "bodhi-notes.txt";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  return <><textarea aria-label={t.notes} value={text} onChange={(e) => setText(e.target.value)} /><button className="primary" onClick={download}>{t.download}</button></>;
+}

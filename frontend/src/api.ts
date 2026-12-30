@@ -30,3 +30,8 @@ export const sendEvent = async (e: { sessionId: string; firstName: string; type:
 export const deleteMyData = async (sessionId: string) => {
   await request("/api/events/" + encodeURIComponent(sessionId), "DELETE");
 };
+export type Action = "summarise" | "notes" | "explain" | "quiz";
+export type StudyLang = "en" | "hi" | "hinglish";
+export type Study = { text: string; questions: { question: string; options: string[]; answer: number }[] };
+export const study = (session_id: string, text: string, action: Action, language: StudyLang) =>
+  post<Study>("/api/study", { session_id, text, action, language });

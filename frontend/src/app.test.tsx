@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { stats } from "./text";
 import { afterEach, expect, it, vi } from "vitest";
 import App from "./App";
 import { applySettings, loadSettings } from "./a11y";
@@ -92,4 +93,9 @@ it("walks the language-gap path, logs events in order and deletes", async () => 
   click("More"); click("Delete my data"); click("Yes, delete it");
   await screen.findByRole("button", { name: "Next" });
   expect(fetchMock.mock.calls.some(([, i]) => i.method === "DELETE")).toBe(true);
+});
+
+it("counts words and sentences for the reader", () => {
+  const s = stats("One two. Three?");
+  expect([s.words, s.sentences.length, s.minutes]).toEqual([3, 2, 1]);
 });

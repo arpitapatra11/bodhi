@@ -5,3 +5,9 @@ export const reflow = (s: string) =>
 // chat title from the question's key terms, so no extra model call
 export const chatTitle = (terms: string[]) =>
   terms.slice(0, 2).map((t) => t[0].toUpperCase() + t.slice(1)).join(" & ");
+
+export const stats = (s: string) => {
+  const words = s.split(/\s+/).filter(Boolean).length;
+  const sentences = s.split(/[.!?।]+(?:\s|$)/).filter((x) => x.trim());
+  return { words, sentences, minutes: Math.max(1, Math.ceil(words / 150)) };
+};

@@ -2,6 +2,8 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import * as api from "./api";
 import { applySettings, loadSettings, saveSettings, type A11ySettings } from "./a11y";
 import { chatTitle, reflow } from "./text";
+import Notes, { makeNotes } from "./Notes";
+import Reader from "./Reader";
 import { verdictCopy } from "./copy";
 import { strings, type Lang } from "./i18n";
 import { initialFlow, reduce, type Flow } from "./flow";
@@ -42,6 +44,7 @@ export default function App() {
   const [named, setNamed] = useState(false);
   const [adult, setAdult] = useState(false);
   const [keep, setKeep] = useState(false);
+  const [tool, setTool] = useState<"notes" | "reader" | null>(null);
   const end = useRef<HTMLDivElement>(null);
   const shownKey = useRef("");
   const t = strings[lang];
@@ -128,6 +131,7 @@ export default function App() {
   const welcome = starting && !pending;
   const passage = flow.passage || pending;
   const long = passage.length > 300;
+  const source = passage || draft.trim();
   const narrowClose = () => { if (window.innerWidth <= 736) setSide(false); };
   const open = (c: Chat) => { dispatch({ type: "open", flow: c.flow }); setAnswers(c.answers); setDraft(""); setSent([]); setError(""); setFull(false); narrowClose(); };
   const title = flow.pair ? chatTitle(flow.pair.key_terms_en) : "";
@@ -175,10 +179,16 @@ export default function App() {
             <nav>
               <button disabled={busy} onClick={() => { restart(); narrowClose(); }}>{icon("M12 5H5v14h14v-7M17 4l3 3-9 9H8v-3z")}{t.fresh}</button>
               <button onClick={later}>{icon("M5 4v16M10 4v16M14 5l5 15")}{t.lib}</button>
+              <button disabled={!source} onClick={() => setTool("notes")}>{icon("M6 3h9l4 4v14H6zM9 12h7M9 16h7")}{t.notes}</button>
+              <button disabled={!source} onClick={() => setTool("reader")}>{icon("M12 6c-2-2-5-2-8-1v13c3-1 6-1 8 1 2-2 5-2 8-1V5c-3-1-6-1-8 1zM12 6v13")}{t.reader}</button>
               <button aria-expanded={more} onClick={() => setMore(!more)}>{icon("M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM14 14h5v5h-5z")}{t.moreNav}</button>
               {more && (
                 <div className="sub">
-                  <button onClick={() => change({ ...settings, textScale: settings.textScale === 1 ? 1.25 : settings.textScale === 1.25 ? 1.5 : 1 })}>{t.text} {settings.textScale}x</button>
+                  <div className="stepper">
+                    <button aria-label={t.smaller} disabled={settings.textScale === 1} onClick={() => change({ ...settings, textScale: settings.textScale === 1.5 ? 1.25 : 1 })}>−</button>
+                    <span aria-live="polite">{t.text} {settings.textScale}x</span>
+                    <button aria-label={t.bigger} disabled={settings.textScale === 1.5} onClick={() => change({ ...settings, textScale: settings.textScale === 1 ? 1.25 : 1.5 })}>+</button>
+                  </div>
                   <button aria-pressed={settings.highContrast} onClick={() => change({ ...settings, highContrast: !settings.highContrast })}>{t.contrast}</button>
                   <button aria-pressed={!!settings.readingFont} onClick={() => change({ ...settings, readingFont: !settings.readingFont })}>{t.font}</button>
                   {confirming ? (
@@ -207,6 +217,7 @@ export default function App() {
           <header>
             {!side && <button className="tool" aria-label={t.side} onClick={() => setSide(true)}>{icon("M4 5h16v14H4zM9 5v14")}</button>}
             <span className="title">{title}</span>
+            <button className="tool" aria-label={t.light} title={t.light} aria-pressed={!!settings.light} onClick={() => change({ ...settings, light: !settings.light })}>{icon(settings.light ? "M20 14A8 8 0 1110 4a7 7 0 0010 10z" : "M12 8a4 4 0 100 8 4 4 0 000-8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.500 17.500L5 19")}</button>
             {picker}
           </header>
           <div className="scroll">
@@ -299,6 +310,8 @@ export default function App() {
           ) : <div className="composer done"><button className="primary" onClick={restart}>{t.fresh}</button></div>}
         </main>
       </div>
+      {tool === "notes" && <Notes initial={makeNotes(source, flow)} t={t} onClose={() => setTool(null)} />}
+      {tool === "reader" && <Reader text={source} t={t} onClose={() => setTool(null)} />}
       {flow.step === "consent" && !named && (
         <div className="overlay">
           <form className="modal" role="dialog" aria-modal="true" aria-labelledby="nt" onSubmit={(e) => { e.preventDefault(); if (name.trim()) setNamed(true); }}>
