@@ -69,3 +69,20 @@ def verify_prompt(source_en: str, hindi: str) -> tuple[str, str]:
         "Keys: back_translation, ok (true or false), issues (list of strings)." + DATA_RULE
     )
     return system, _json(source=source_en, text=hindi)
+
+
+LANGUAGES = {"en": "simple English", "hi": "simple Hindi (Devanagari), keeping technical terms in English",
+             "hinglish": "Hinglish"}
+STUDY_TASKS = {
+    "summarise": "Summarise the text in a few short sentences. Put it in text.",
+    "notes": "Write short study notes on the text as lines starting with '- '. Put them in text.",
+    "explain": "Explain the text for a student, with a local Indian analogy. Put it in text.",
+    "quiz": "Write 3 multiple choice questions on the text in questions, each with question, "
+            "4 options and answer (the 0-based index of the correct option).",
+}
+
+
+def study_prompt(text: str, action: str, language: str) -> tuple[str, str]:
+    system = (f"{STUDY_TASKS[action]} Write in {LANGUAGES[language]}. Use only facts supported by the text. "
+              "Keys: text (string), questions (list, empty unless asked)." + DATA_RULE)
+    return system, _json(text=text)

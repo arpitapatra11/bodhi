@@ -11,7 +11,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from google.genai import errors
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, ValidationError
 
 from app.config import Settings
 from app.diagnosis import Verdict, classify
@@ -22,6 +22,7 @@ from app.grading import EmptyAnswerError, GradeResult, grade_answer
 from app.llm import GeminiClient, LLMClient, LLMOutputError, LLMResult, TransientLLMError
 from app.metrics import compute_metrics
 from app.models import MAX_PASSAGE_CHARS, QuestionPair
+from app.prompts import study_prompt
 from app.pairs import PassageTooLongError, generate_pair
 
 log = logging.getLogger("bodhi")
@@ -122,6 +123,24 @@ class ExplainResponse(BaseModel):
     explanation: Explanation | None
 
 
+class StudyRequest(BaseModel):
+    session_id: SessionId
+    text: str
+    action: Literal["summarise", "notes", "explain", "quiz"]
+    language: Literal["en", "hi", "hinglish"]
+
+
+class QuizQuestion(BaseModel):
+    question: str
+    options: list[str] = Field(min_length=2)
+    answer: int = Field(ge=0)
+
+
+class StudyResponse(BaseModel):
+    text: str = ""
+    questions: list[QuizQuestion] = []
+
+
 @app.get("/health")
 def health():
     return {"status": "ok"}
@@ -157,6 +176,26 @@ def explain_endpoint(body: ExplainRequest, llm: LLMClient = Depends(get_llm),
     explanation = _metered("explain", body.session_id, llm, store,
                            lambda m: build_explanation(m, body.passage, body.pair, verdict, GLOSSARY))
     return ExplainResponse(verdict=verdict, explanation=explanation)
+
+
+@app.post("/api/study")
+def study_endpoint(body: StudyRequest, llm: LLMClient = Depends(get_llm),
+                   store: EventStore = Depends(get_event_store)) -> StudyResponse:
+    if len(body.text) > MAX_PASSAGE_CHARS:
+        raise PassageTooLongError()
+    if not body.text.strip():
+        raise HTTPException(422, "Please add some text first.")
+    data = _metered("study", body.session_id, llm, store,
+                    lambda m: m.generate_json(*study_prompt(body.text, body.action, body.language))).data
+    try:
+        out = StudyResponse.model_validate(data)
+    except ValidationError as e:
+        raise LLMOutputError("bad study output") from e
+    ok = (out.questions and all(q.answer < len(q.options) for q in out.questions)
+          if body.action == "quiz" else out.text.strip())
+    if not ok:
+        raise LLMOutputError("empty or invalid study output")
+    return out
 
 
 def require_admin(x_admin_token: str = Header("")):

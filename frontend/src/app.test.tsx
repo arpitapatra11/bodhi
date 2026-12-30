@@ -77,7 +77,8 @@ it("walks the language-gap path, logs events in order and deletes", async () => 
   expect(screen.getByRole("button", { name: "Continue" })).toHaveProperty("disabled", true);
   fireEvent.click(screen.getByLabelText(/18 or older/));
   click("Continue");
-  type(/Passage/, "p"); click("Ask me a question");
+  type(/Passage/, "p"); click("Send");
+  click("Ask me a question");
   await screen.findByText("Why?");
   type(/Your answer/, "no"); click("Check my answer");
   await screen.findByText("क्यों?");

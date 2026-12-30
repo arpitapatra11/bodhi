@@ -1,11 +1,11 @@
-export interface A11ySettings { textScale: 1 | 1.25 | 1.5; highContrast: boolean; readingFont?: boolean; light?: boolean }
+export interface A11ySettings { textScale: 0.5 | 1 | 1.5; highContrast: boolean; readingFont?: boolean; light?: boolean }
 export const defaultSettings: A11ySettings = { textScale: 1, highContrast: false };
 const KEY = "bodhi.a11y";
 
 export function loadSettings(): A11ySettings {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? "");
-    if ([1, 1.25, 1.5].includes(s.textScale) && typeof s.highContrast === "boolean") return s;
+    if ([0.5, 1, 1.5].includes(s.textScale) && typeof s.highContrast === "boolean") return s;
   } catch { /* storage blocked or empty */ }
   return defaultSettings;
 }

@@ -128,3 +128,6 @@ h3 { font-size:.85rem; font-weight:500; color:var(--muted); margin:.75rem .5rem 
 .page { flex:1; min-height:12rem; overflow-y:auto; white-space:pre-wrap; padding:1.25rem; border-radius:.75rem; background:#fbf0e0; color:#24180f; }
 .page.dys { font-family:"OpenDyslexic",sans-serif; word-spacing:.16em; }
 :root[data-contrast="high"] .page { background:#000; color:#fff; border:2px solid #fff; }
+.sheet { overflow-y:auto; }
+.sheet textarea.input { min-height:7rem; flex-shrink:0; }
+.sheet .page { flex:none; max-height:45dvh; }

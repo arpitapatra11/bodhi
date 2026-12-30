@@ -2,7 +2,8 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import * as api from "./api";
 import { applySettings, loadSettings, saveSettings, type A11ySettings } from "./a11y";
 import { chatTitle, reflow } from "./text";
-import Notes, { makeNotes } from "./Notes";
+import Notes from "./Notes";
+import StudyPanel from "./StudyPanel";
 import Reader from "./Reader";
 import { verdictCopy } from "./copy";
 import { strings, type Lang } from "./i18n";
@@ -45,6 +46,9 @@ export default function App() {
   const [adult, setAdult] = useState(false);
   const [keep, setKeep] = useState(false);
   const [tool, setTool] = useState<"notes" | "reader" | null>(null);
+  const [pick, setPick] = useState("");
+  const [noteText, setNoteText] = useState("");
+  const [readText, setReadText] = useState("");
   const end = useRef<HTMLDivElement>(null);
   const shownKey = useRef("");
   const t = strings[lang];
@@ -99,7 +103,7 @@ export default function App() {
     await queue.current;
     await api.deleteMyData(session);
     try { localStorage.removeItem(KEY); } catch { /* nothing stored */ }
-    setSession(sessionId()); setName(""); setConfirming(false); setDraft(""); setAnswers({}); setAdult(false); setKeep(false); setChats([]); setMore(false); setNamed(false);
+    setSession(sessionId()); setName(""); setConfirming(false); setDraft(""); setAnswers({}); setAdult(false); setKeep(false); setChats([]); setPick(""); setNoteText(""); setReadText(""); setMore(false); setNamed(false);
     dispatch({ type: "deleted" });
   });
 
@@ -122,18 +126,17 @@ export default function App() {
       : [{ id: flow.questionId, flow, answers, pinned: false }, ...all]);
   }, [flow, answers]);
 
-  const restart = () => { dispatch({ type: "restart" }); setDraft(""); setAnswers({}); setSent([]); setError(""); };
+  const restart = () => { dispatch({ type: "restart" }); setDraft(""); setAnswers({}); setSent([]); setError(""); setPick(""); };
   const starting = flow.step === "start" || flow.step === "consent";
   const tooLong = starting && draft.length > 4000;
   const ready = !busy && !tooLong && !!draft.trim() && (starting ? !!name.trim() : !!stage);
   const later = () => { setMenu(false); setSoon(true); setTimeout(() => setSoon(false), 2500); };
   const icon = (d: string) => <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d={d} /></svg>;
-  const welcome = starting && !pending;
+  const welcome = starting && !pending && !pick;
   const passage = flow.passage || pending;
   const long = passage.length > 300;
-  const source = passage || draft.trim();
   const narrowClose = () => { if (window.innerWidth <= 736) setSide(false); };
-  const open = (c: Chat) => { dispatch({ type: "open", flow: c.flow }); setAnswers(c.answers); setDraft(""); setSent([]); setError(""); setFull(false); narrowClose(); };
+  const open = (c: Chat) => { dispatch({ type: "open", flow: c.flow }); setAnswers(c.answers); setDraft(""); setSent([]); setError(""); setFull(false); setPick(""); narrowClose(); };
   const title = flow.pair ? chatTitle(flow.pair.key_terms_en) : "";
   const list = (label: string, pinned: boolean) => {
     const items = chats.filter((c) => c.pinned === pinned && chatTitle(c.flow.pair!.key_terms_en).toLowerCase().includes((query ?? "").toLowerCase()));
@@ -150,7 +153,7 @@ export default function App() {
       </>
     );
   };
-  const send = () => { if (ready) starting ? start(name.trim(), draft) : submit(stage!, draft); };
+  const send = () => { if (!ready) return; if (!starting) submit(stage!, draft); else { setPick(draft.trim()); setDraft(""); setError(""); } };
 
   const picker = (
     <select aria-label={t.language} value={lang} onChange={(e) => setLang(e.target.value as Lang)}>
@@ -179,15 +182,15 @@ export default function App() {
             <nav>
               <button disabled={busy} onClick={() => { restart(); narrowClose(); }}>{icon("M12 5H5v14h14v-7M17 4l3 3-9 9H8v-3z")}{t.fresh}</button>
               <button onClick={later}>{icon("M5 4v16M10 4v16M14 5l5 15")}{t.lib}</button>
-              <button disabled={!source} onClick={() => setTool("notes")}>{icon("M6 3h9l4 4v14H6zM9 12h7M9 16h7")}{t.notes}</button>
-              <button disabled={!source} onClick={() => setTool("reader")}>{icon("M12 6c-2-2-5-2-8-1v13c3-1 6-1 8 1 2-2 5-2 8-1V5c-3-1-6-1-8 1zM12 6v13")}{t.reader}</button>
+              <button onClick={() => setTool("notes")}>{icon("M6 3h9l4 4v14H6zM9 12h7M9 16h7")}{t.notes}</button>
+              <button onClick={() => setTool("reader")}>{icon("M12 6c-2-2-5-2-8-1v13c3-1 6-1 8 1 2-2 5-2 8-1V5c-3-1-6-1-8 1zM12 6v13")}{t.reader}</button>
               <button aria-expanded={more} onClick={() => setMore(!more)}>{icon("M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM14 14h5v5h-5z")}{t.moreNav}</button>
               {more && (
                 <div className="sub">
                   <div className="stepper">
-                    <button aria-label={t.smaller} disabled={settings.textScale === 1} onClick={() => change({ ...settings, textScale: settings.textScale === 1.5 ? 1.25 : 1 })}>−</button>
+                    <button aria-label={t.smaller} disabled={settings.textScale === 0.5} onClick={() => change({ ...settings, textScale: settings.textScale === 1.5 ? 1 : 0.5 })}>−</button>
                     <span aria-live="polite">{t.text} {settings.textScale}x</span>
-                    <button aria-label={t.bigger} disabled={settings.textScale === 1.5} onClick={() => change({ ...settings, textScale: settings.textScale === 1 ? 1.25 : 1.5 })}>+</button>
+                    <button aria-label={t.bigger} disabled={settings.textScale === 1.5} onClick={() => change({ ...settings, textScale: settings.textScale === 0.5 ? 1 : 1.5 })}>+</button>
                   </div>
                   <button aria-pressed={settings.highContrast} onClick={() => change({ ...settings, highContrast: !settings.highContrast })}>{t.contrast}</button>
                   <button aria-pressed={!!settings.readingFont} onClick={() => change({ ...settings, readingFont: !settings.readingFont })}>{t.font}</button>
@@ -228,6 +231,11 @@ export default function App() {
                   <p>{named ? `${t.greet}, ${name.trim()}` : t.hello}</p>
                   <h1>{t.ask}</h1>
                 </div>
+              ) : pick && starting && !pending ? (
+                <>
+                  <div className="me">{pick}</div>
+                  <StudyPanel key={pick} text={pick} session={session} t={t} onAsk={() => start(name.trim(), pick)} />
+                </>
               ) : (
                 <>
                   <div className="me">
@@ -301,7 +309,7 @@ export default function App() {
                 <button className="tool" aria-label={t.dictate} title={t.dictate} onClick={later}>{icon("M12 3a3 3 0 00-3 3v6a3 3 0 006 0V6a3 3 0 00-3-3zM5 11a7 7 0 0014 0M12 18v3")}</button>
                 {!pending && (big || draft.length > 200) && <button className="tool grow" aria-label={big ? t.shrink : t.expand} title={big ? t.shrink : t.expand} onClick={() => setBig(!big)}>{icon(big ? "M20 4l-6 6M14 5v5h5M4 20l6-6M5 14h5v5" : "M14 10l6-6M15 4h5v5M10 14l-6 6M4 15v5h5")}</button>}
                 {draft.trim() && !pending
-                  ? <button className="primary send" aria-label={starting ? t.askBtn : t.check} disabled={!ready} onClick={send}>{icon("M12 19V5M6 11l6-6 6 6")}</button>
+                  ? <button className="primary send" aria-label={starting ? t.send : t.check} disabled={!ready} onClick={send}>{icon("M12 19V5M6 11l6-6 6 6")}</button>
                   : <button className="primary send" aria-label={t.voice} title={t.voice} onClick={later}>{icon("M4 10v4M8 6v12M12 9v6M16 5v14M20 10v4")}</button>}
               </div>
               {soon && <p className="hint note" role="status">{t.soon}</p>}
@@ -310,8 +318,8 @@ export default function App() {
           ) : <div className="composer done"><button className="primary" onClick={restart}>{t.fresh}</button></div>}
         </main>
       </div>
-      {tool === "notes" && <Notes initial={makeNotes(source, flow)} t={t} onClose={() => setTool(null)} />}
-      {tool === "reader" && <Reader text={source} t={t} onClose={() => setTool(null)} />}
+      {tool === "notes" && <Notes text={noteText} onText={setNoteText} session={session} t={t} onClose={() => setTool(null)} />}
+      {tool === "reader" && <Reader text={readText} onText={setReadText} t={t} onClose={() => setTool(null)} />}
       {flow.step === "consent" && !named && (
         <div className="overlay">
           <form className="modal" role="dialog" aria-modal="true" aria-labelledby="nt" onSubmit={(e) => { e.preventDefault(); if (name.trim()) setNamed(true); }}>
