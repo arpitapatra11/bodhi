@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import App from "./App";
 import { applySettings, loadSettings } from "./a11y";
 import { createPair } from "./api";
+import { reflow } from "./text";
 import { FORBIDDEN_PHRASES, verdictCopy } from "./copy";
 import { initialFlow, reduce, type Flow, type FlowEvent } from "./flow";
 import type { Verdict } from "./types";
@@ -39,6 +40,9 @@ it("keeps safe display settings", () => {
   const el = document.createElement("div");
   applySettings({ textScale: 1.5, highContrast: true }, el);
   expect([el.style.getPropertyValue("--text-scale"), el.dataset.contrast]).toEqual(["1.5", "high"]);
+});
+it("rejoins PDF line breaks but keeps paragraphs", () => {
+  expect(reflow("an organ-\nism and\nits  home\n\nNext")).toBe("an organism and its home\n\nNext");
 });
 it("throws ApiError with the status", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 413 })));
@@ -78,7 +82,8 @@ it("walks the language-gap path, logs events in order and deletes", async () => 
   expect(events.map((e) => e.type)).toEqual(["consent", "question_shown", "answer", "question_shown", "answer", "verdict", "dispute"]);
   expect(events[2].payload.duration_ms).toBeGreaterThan(0);
   expect(events[2].payload.answer_text).toBeUndefined();
-  click("Delete my data"); click("Yes, delete it");
+  expect(screen.getAllByText("Inertia").length).toBeGreaterThan(1);
+  click("More"); click("Delete my data"); click("Yes, delete it");
   await screen.findByRole("button", { name: "Next" });
   expect(fetchMock.mock.calls.some(([, i]) => i.method === "DELETE")).toBe(true);
 });
