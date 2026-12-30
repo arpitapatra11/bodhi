@@ -32,6 +32,7 @@ export const deleteMyData = async (sessionId: string) => {
 };
 export type Action = "summarise" | "notes" | "explain" | "quiz";
 export type StudyLang = "en" | "hi" | "hinglish";
+export type Length = "tldr" | "standard" | "detailed";
 export type Study = { text: string; questions: { question: string; options: string[]; answer: number }[] };
-export const study = (session_id: string, text: string, action: Action, language: StudyLang) =>
-  post<Study>("/api/study", { session_id, text, action, language });
+export const study = (session_id: string, text: string, action: Action, language: StudyLang, length: Length = "standard") =>
+  post<Study>("/api/study", { session_id, text, action, language, length });

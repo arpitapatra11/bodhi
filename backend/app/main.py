@@ -128,6 +128,7 @@ class StudyRequest(BaseModel):
     text: str
     action: Literal["summarise", "notes", "explain", "quiz"]
     language: Literal["en", "hi", "hinglish"]
+    length: Literal["tldr", "standard", "detailed"] = "standard"
 
 
 class QuizQuestion(BaseModel):
@@ -186,7 +187,7 @@ def study_endpoint(body: StudyRequest, llm: LLMClient = Depends(get_llm),
     if not body.text.strip():
         raise HTTPException(422, "Please add some text first.")
     data = _metered("study", body.session_id, llm, store,
-                    lambda m: m.generate_json(*study_prompt(body.text, body.action, body.language))).data
+                    lambda m: m.generate_json(*study_prompt(body.text, body.action, body.language, body.length))).data
     try:
         out = StudyResponse.model_validate(data)
     except ValidationError as e:

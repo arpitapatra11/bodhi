@@ -1,11 +1,11 @@
-export interface A11ySettings { textScale: 0.5 | 1 | 1.5; highContrast: boolean; readingFont?: boolean; light?: boolean }
-export const defaultSettings: A11ySettings = { textScale: 1, highContrast: false };
+export interface A11ySettings { textScale: number; readingFont?: boolean; light?: boolean }
+export const defaultSettings: A11ySettings = { textScale: 1 };
 const KEY = "bodhi.a11y";
 
 export function loadSettings(): A11ySettings {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? "");
-    if ([0.5, 1, 1.5].includes(s.textScale) && typeof s.highContrast === "boolean") return s;
+    if (s.textScale >= 0.5 && s.textScale <= 1.5) return s;
   } catch { /* storage blocked or empty */ }
   return defaultSettings;
 }
@@ -16,5 +16,4 @@ export function applySettings(s: A11ySettings, root: HTMLElement = document.docu
   root.style.setProperty("--text-scale", String(s.textScale));
   root.dataset.font = s.readingFont ? "dyslexic" : "";
   root.dataset.theme = s.light ? "light" : "dark";
-  root.dataset.contrast = s.highContrast ? "high" : "normal";
 }

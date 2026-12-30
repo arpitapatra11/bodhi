@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { save, docxBlob, pdfBlob } from "./download";
+import CopyButton from "./CopyButton";
 import * as api from "./api";
 import type { strings, Lang } from "./i18n";
 
@@ -20,10 +22,11 @@ function Quiz({ questions, t }: { questions: api.Study["questions"]; t: T }) {
 export default function StudyPanel({ text, session, t, only, onAsk }: { text: string; session: string; t: T; only?: api.Action; onAsk?: () => void }) {
   const [action, setAction] = useState<api.Action | undefined>(only);
   const [out, setOut] = useState<api.Study>();
+  const [length, setLength] = useState<api.Length>("standard");
   const [state, setState] = useState<"" | "busy" | "failed">("");
   const run = async (language: api.StudyLang) => {
     setState("busy"); setOut(undefined);
-    try { setOut(await api.study(session, text, action!, language)); setState(""); }
+    try { setOut(await api.study(session, text, action!, language, length)); setState(""); }
     catch { setState("failed"); }
   };
   const actions: [api.Action, string][] = [["notes", t.notes], ["summarise", t.summarise], ["quiz", t.quiz], ["explain", t.explain]];
@@ -34,6 +37,7 @@ export default function StudyPanel({ text, session, t, only, onAsk }: { text: st
         {actions.map(([a, label]) => <button key={a} aria-pressed={action === a} disabled={state === "busy"} onClick={() => { setAction(a); setOut(undefined); setState(""); }}>{label}</button>)}
         {onAsk && <button onClick={onAsk}>{t.askBtn}</button>}
       </div>}
+      {action === "summarise" && <div className="chips">{(["tldr", "standard", "detailed"] as const).map((l) => <button key={l} aria-pressed={length === l} disabled={state === "busy"} onClick={() => { setLength(l); setOut(undefined); }}>{t[l]}</button>)}</div>}
       {action && <><p className="hint">{t.chooseLang}</p>
         <div className="chips">{langs.map(([l, label]) => <button key={l} disabled={off} onClick={() => run(l)}>{label}</button>)}</div></>}
       {text.length > 4000 && <p className="error">{t.tooLong}</p>}
@@ -42,18 +46,23 @@ export default function StudyPanel({ text, session, t, only, onAsk }: { text: st
       {out && (action === "quiz" ? <Quiz key={out.questions[0]?.question} questions={out.questions} t={t} />
         : only === "notes" ? <NotesOut initial={out.text} t={t} />
         : <p className="pre">{out.text}</p>)}
+      {out && only !== "notes" && <CopyButton label={t.copy} done={t.copied} text={action === "quiz" ? out.questions.map((q, i) => `${i + 1}. ${q.question}\n${q.options.map((o) => `- ${o}`).join("\n")}`).join("\n\n") : out.text} />}
     </div>
   );
 }
 
 function NotesOut({ initial, t }: { initial: string; t: T }) {
   const [text, setText] = useState(initial);
-  const download = () => {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
-    a.download = "bodhi-notes.txt";
-    a.click();
-    URL.revokeObjectURL(a.href);
-  };
-  return <><textarea aria-label={t.notes} value={text} onChange={(e) => setText(e.target.value)} /><button className="primary" onClick={download}>{t.download}</button></>;
+  return (
+    <>
+      <textarea aria-label={t.notes} value={text} onChange={(e) => setText(e.target.value)} />
+      <div className="chips" role="group" aria-label={t.download}>
+        <span className="hint">{t.download}:</span>
+        <button onClick={() => save(pdfBlob(text), "bodhi-notes.pdf")}>.pdf</button>
+        <button onClick={async () => save(await docxBlob(text), "bodhi-notes.docx")}>.docx</button>
+        <button onClick={() => save(new Blob([text], { type: "text/plain;charset=utf-8" }), "bodhi-notes.txt")}>.txt</button>
+      </div>
+      <CopyButton label={t.copy} done={t.copied} text={text} />
+    </>
+  );
 }

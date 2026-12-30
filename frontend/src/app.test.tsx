@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { jpegPdf } from "./download";
 import { stats } from "./text";
 import { afterEach, expect, it, vi } from "vitest";
 import App from "./App";
@@ -39,14 +40,14 @@ it("keeps safe display settings", () => {
   localStorage.setItem("bodhi.a11y", "junk");
   expect(loadSettings().textScale).toBe(1);
   const el = document.createElement("div");
-  applySettings({ textScale: 1.5, highContrast: true }, el);
-  expect([el.style.getPropertyValue("--text-scale"), el.dataset.contrast]).toEqual(["1.5", "high"]);
+  applySettings({ textScale: 1.5, light: true }, el);
+  expect([el.style.getPropertyValue("--text-scale"), el.dataset.theme]).toEqual(["1.5", "light"]);
 });
 it("rejoins PDF line breaks but keeps paragraphs", () => {
   expect(reflow("an organ-\nism and\nits  home\n\nNext")).toBe("an organism and its home\n\nNext");
 });
 it("remembers and applies the reading font", () => {
-  localStorage.setItem("bodhi.a11y", JSON.stringify({ textScale: 1, highContrast: false, readingFont: true }));
+  localStorage.setItem("bodhi.a11y", JSON.stringify({ textScale: 1, readingFont: true }));
   const el = document.createElement("div");
   applySettings(loadSettings(), el);
   expect(el.dataset.font).toBe("dyslexic");
@@ -91,7 +92,7 @@ it("walks the language-gap path, logs events in order and deletes", async () => 
   expect(events[2].payload.duration_ms).toBeGreaterThan(0);
   expect(events[2].payload.answer_text).toBeUndefined();
   expect(screen.getAllByText("Inertia").length).toBeGreaterThan(1);
-  click("More"); click("Delete my data"); click("Yes, delete it");
+  click("Delete my data"); click("Yes, delete it");
   await screen.findByRole("button", { name: "Next" });
   expect(fetchMock.mock.calls.some(([, i]) => i.method === "DELETE")).toBe(true);
 });
@@ -99,4 +100,22 @@ it("walks the language-gap path, logs events in order and deletes", async () => 
 it("counts words and sentences for the reader", () => {
   const s = stats("One two. Three?");
   expect([s.words, s.sentences.length, s.minutes]).toEqual([3, 2, 1]);
+});
+
+it("writes a PDF with one page per image", async () => {
+  const bytes = await new Promise<string>((done) => { const r = new FileReader(); r.onload = () => done(String(r.result)); r.readAsText(jpegPdf(["a", "b"], 1, 1)); });
+  expect(bytes.startsWith("%PDF-1.4")).toBe(true);
+  expect(bytes).toContain("/Count 2");
+});
+
+it("opens notes in a tab and keeps the chat tab", () => {
+  render(<App />);
+  fireEvent.change(screen.getByLabelText(/First name/), { target: { value: "A" } });
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  fireEvent.click(screen.getByLabelText(/18 or older/));
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  fireEvent.click(screen.getByRole("button", { name: "Make Notes" }));
+  screen.getByRole("region", { name: "Make Notes" });
+  fireEvent.click(screen.getByRole("button", { name: "Chat" }));
+  screen.getByLabelText(/Passage/);
 });
