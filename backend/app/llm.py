@@ -18,7 +18,7 @@ class LLMResult:
 
 
 class LLMClient(Protocol):
-    def generate_json(self, system: str, user: str) -> LLMResult: ...
+    def generate_json(self, system: str, user: str, file: tuple[bytes, str] | None = None) -> LLMResult: ...
 
 
 class TransientLLMError(Exception):
@@ -44,14 +44,14 @@ class GeminiClient:
         self._client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=30_000))
         self._model = model
 
-    def generate_json(self, system: str, user: str) -> LLMResult:
-        return with_retry(lambda: self._call(system, user))
+    def generate_json(self, system: str, user: str, file: tuple[bytes, str] | None = None) -> LLMResult:
+        return with_retry(lambda: self._call(system, user, file))
 
-    def _call(self, system: str, user: str) -> LLMResult:
+    def _call(self, system: str, user: str, file: tuple[bytes, str] | None = None) -> LLMResult:
         try:
             response = self._client.models.generate_content(
                 model=self._model,
-                contents=user,
+                contents=[types.Part.from_bytes(data=file[0], mime_type=file[1]), user] if file else user,
                 config=types.GenerateContentConfig(
                     system_instruction=system, response_mime_type="application/json"
                 ),

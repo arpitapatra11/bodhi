@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { save, docxBlob, pdfBlob } from "./download";
 import CopyButton from "./CopyButton";
-import Sentences, { type Reply } from "./Sentences";
 import * as api from "./api";
 import type { strings, Lang } from "./i18n";
 
@@ -20,7 +19,7 @@ function Quiz({ questions, t }: { questions: api.Study["questions"]; t: T }) {
 }
 
 // actions, then a language, then the result
-export default function StudyPanel({ text, session, t, only, onAsk, onReply }: { text: string; session: string; t: T; only?: api.Action; onAsk?: () => void; onReply?: (r: Reply | null) => void }) {
+export default function StudyPanel({ text, session, t, only, onAsk }: { text: string; session: string; t: T; only?: api.Action; onAsk?: () => void }) {
   const [action, setAction] = useState<api.Action | undefined>(only);
   const [out, setOut] = useState<api.Study>();
   const [length, setLength] = useState<api.Length>("standard");
@@ -39,8 +38,7 @@ export default function StudyPanel({ text, session, t, only, onAsk, onReply }: {
         {onAsk && <button onClick={onAsk}>{t.askBtn}</button>}
       </div>}
       {action === "summarise" && <div className="chips">{(["tldr", "standard", "detailed"] as const).map((l) => <button key={l} aria-pressed={length === l} disabled={state === "busy"} onClick={() => { setLength(l); setOut(undefined); }}>{t[l]}</button>)}</div>}
-      {action === "explain" && onReply && <Sentences passage={text} session={session} t={t} onReply={onReply} />}
-      {action && action !== "explain" && <><p className="hint">{t.chooseLang}</p>
+      {action && <><p className="hint">{t.chooseLang}</p>
         <div className="chips">{langs.map(([l, label]) => <button key={l} disabled={off} onClick={() => run(l)}>{label}</button>)}</div></>}
       {text.length > 4000 && <p className="error">{t.tooLong}</p>}
       {state === "busy" && <p className="thinking" role="status"><i aria-hidden="true" />{t.thinking}</p>}
