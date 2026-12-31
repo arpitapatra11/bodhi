@@ -7,6 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
+from app.images import find_images
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -198,6 +199,17 @@ def study_endpoint(body: StudyRequest, llm: LLMClient = Depends(get_llm),
     if not ok:
         raise LLMOutputError("empty or invalid study output")
     return out
+
+class ImageRequest(BaseModel):
+    session_id: SessionId
+    text: str = Field(min_length=1, max_length=MAX_PASSAGE_CHARS)
+
+
+@app.post("/api/images")
+def images_endpoint(body: ImageRequest, llm: LLMClient = Depends(get_llm),
+                    store: EventStore = Depends(get_event_store)):
+    return _metered("images", body.session_id, llm, store,
+                    lambda m: find_images(m, body.text))
 
 
 class TutorRequest(BaseModel):
