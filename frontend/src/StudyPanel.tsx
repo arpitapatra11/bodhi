@@ -1,3 +1,4 @@
+import Listen from "./Listen";
 import { useState } from "react";
 import { save, docxBlob, pdfBlob } from "./download";
 import CopyButton from "./CopyButton";
@@ -48,6 +49,7 @@ export default function StudyPanel({ text, session, t, only, onAsk, onReply }: {
       {out && (action === "quiz" ? <Quiz key={out.questions[0]?.question} questions={out.questions} t={t} />
         : only === "notes" ? <NotesOut initial={out.text} t={t} />
         : <p className="pre">{out.text}</p>)}
+      {out && action !== "quiz" && <Listen text={out.text} t={t} />}
       {out && only !== "notes" && <CopyButton label={t.copy} done={t.copied} text={action === "quiz" ? out.questions.map((q, i) => `${i + 1}. ${q.question}\n${q.options.map((o) => `- ${o}`).join("\n")}`).join("\n\n") : out.text} />}
     </div>
   );

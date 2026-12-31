@@ -1,3 +1,4 @@
+import Listen from "./Listen";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as api from "./api";
 import { sentences } from "./text";
@@ -49,6 +50,7 @@ export default function Sentences({ passage, session, t, onReply }: { passage: s
           {out.source && <p className="hint">{out.source === "passage" ? t.fromBook : t.extra}</p>}
           {out.unsure && <p className="unsure" role="note">{t.unsure}</p>}
           {out.text && <p className="pre">{out.text}</p>}
+          {(out.text || out.meaning_here) && <Listen text={[out.text, out.meaning_here].filter(Boolean).join(". ")} t={t} />}
           {out.tip && <p className="hint">{out.tip}</p>}
           {!!out.terms?.length && <div className="chips">{out.terms.map((w) => chip(w, () => run("word", w, w)))}</div>}
           {out.meaning_here && <p>{out.meaning_here}</p>}

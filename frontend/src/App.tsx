@@ -1,3 +1,4 @@
+import Listen from "./Listen";
 import { useEffect, useReducer, useRef, useState } from "react";
 import * as api from "./api";
 import { applySettings, loadSettings, saveSettings, type A11ySettings } from "./a11y";
@@ -270,6 +271,7 @@ export default function App() {
                         <>
                           {ex.needs_review && <p className="unsure" role="note">{t.unsure}</p>}
                           <p className="pre">{ex.text_hinglish}</p>
+                          <Listen text={ex.text_hinglish} t={t} />
                           {ex.term_ladder.map((x) => (
                             <dl key={x.term_en}>
                               <dt>English</dt><dd><strong>{x.term_en}</strong></dd>

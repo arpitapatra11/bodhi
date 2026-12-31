@@ -1,0 +1,1417 @@
+]633;E;for f in frontend/src/{App,StudyPanel,Reader,Sentences}.tsx frontend/src/{types,copy,i18n,api}.ts frontend/src/index.css backend/data/glossary.json backend/app/{glossary,models,explain,tutor,main}.py;869f574b-2de3-4633-bf8f-faeca8a642e9]633;C===== frontend/src/App.tsx
+import { useEffect, useReducer, useRef, useState } from "react";
+import * as api from "./api";
+import { applySettings, loadSettings, saveSettings, type A11ySettings } from "./a11y";
+import { chatTitle, reflow } from "./text";
+import Notes from "./Notes";
+import CopyButton from "./CopyButton";
+import StudyPanel from "./StudyPanel";
+import Reader from "./Reader";
+import type { Reply } from "./Sentences";
+import { verdictCopy } from "./copy";
+import { strings, type Lang } from "./i18n";
+import { initialFlow, reduce, type Flow } from "./flow";
+import type { EventType, Stage } from "./types";
+
+type Chat = { id: string; flow: Flow; answers: Partial<Record<Stage, string>>; pinned: boolean };
+const KEY = "bodhi.session";
+function sessionId(): string {
+  try {
+    const id = localStorage.getItem(KEY) ?? crypto.randomUUID();
+    localStorage.setItem(KEY, id);
+    return id;
+  } catch { return crypto.randomUUID(); }
+}
+
+type Tab = "chat" | "notes" | "reader";
+
+export default function App() {
+  const [flow, dispatch] = useReducer(reduce, initialFlow);
+  const [session, setSession] = useState(sessionId);
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [confirming, setConfirming] = useState(false);
+  const [settings, setSettings] = useState(loadSettings);
+  const [lang, setLang] = useState<Lang>("en");
+  const [draft, setDraft] = useState("");
+  const [answers, setAnswers] = useState<Partial<Record<Stage, string>>>({});
+  const [sent, setSent] = useState<string[]>([]);
+  // shortcut: chats live only until the page is closed; persisting them needs consent copy for on-device storage
+  const [chats, setChats] = useState<Chat[]>([]);
+  const [side, setSide] = useState(() => window.innerWidth > 736);
+  const [query, setQuery] = useState<string | null>(null);
+  const [pending, setPending] = useState("");
+  const [big, setBig] = useState(false);
+  const [full, setFull] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [soon, setSoon] = useState(false);
+  const [named, setNamed] = useState(false);
+  const [adult, setAdult] = useState(false);
+  const [keep, setKeep] = useState(false);
+  const [tool, setTool] = useState<Tab>("chat");
+  const [tabs, setTabs] = useState<Tab[]>([]);
+  const [pick, setPick] = useState("");
+  const [reply, setReply] = useState<Reply | null>(null);
+  const [noteText, setNoteText] = useState("");
+  const [readText, setReadText] = useState("");
+  const end = useRef<HTMLDivElement>(null);
+  const shownKey = useRef("");
+  const t = strings[lang];
+  const queue = useRef(Promise.resolve());
+  const durations = useRef<Record<string, number>>({});
+  const shownAt = useRef(0);
+
+  useEffect(() => applySettings(settings), [settings]);
+  useEffect(() => { document.documentElement.lang = lang; }, [lang]);
+  useEffect(() => { end.current?.scrollIntoView?.({ block: "end" }); }, [flow.step, busy, error]);
+  const change = (s: A11ySettings) => { setSettings(s); saveSettings(s); };
+
+  // events go one at a time so they arrive in order; a lost event never blocks the student
+  const log = (type: EventType, payload: object, firstName = name) => {
+    queue.current = queue.current
+      .then(() => api.sendEvent({ sessionId: session, firstName, type, payload }))
+      .catch(() => {});
+  };
+  const run = async (work: () => Promise<void>) => {
+    setBusy(true); setError(""); setBig(false); setMenu(false);
+    try { await work(); }
+    catch (e) { setError(e instanceof api.ApiError && lang === "en" ? e.message : t.failed); }
+    finally { setBusy(false); setPending(""); }
+  };
+
+  const start = (firstName: string, passage: string) => run(async () => {
+    setPending(passage); setFull(false);
+    setName(firstName);
+    const pair = await api.createPair(session, passage);
+    durations.current = {};
+    dispatch({ type: "pair_ready", passage, pair, questionId: crypto.randomUUID() });
+    setDraft(""); setAnswers({}); setSent([]);
+  });
+
+  const submit = (stage: Stage, answer: string) => run(async () => {
+    const pair = flow.pair!;
+    setPending(answer);
+    // time the first submit only, so a failed request does not count model waiting
+    const duration_ms = (durations.current[flow.questionId + stage] ??= Math.max(1, Math.round(performance.now() - shownAt.current)));
+    const { correct } = await api.gradeAnswer(session, pair, stage === "hi" ? "hi" : "en", answer);
+    const done = stage === "hi" || (stage === "en" && correct);
+    const result = done
+      ? await api.explain(session, flow.passage, pair, stage === "en", stage === "hi" ? correct : null)
+      : undefined;
+    log("answer", { question_id: flow.questionId, stage, correct, duration_ms, ...(flow.storeAnswers && { answer_text: answer }) });
+    if (result) log("verdict", { question_id: flow.questionId, verdict: result.verdict });
+    dispatch({ type: "graded", stage, correct, result });
+    setAnswers((a) => ({ ...a, [stage]: answer })); setDraft("");
+  });
+
+  const remove = () => run(async () => {
+    await queue.current;
+    await api.deleteMyData(session);
+    try { localStorage.removeItem(KEY); } catch { /* nothing stored */ }
+    setSession(sessionId()); setName(""); setConfirming(false); setDraft(""); setAnswers({}); setAdult(false); setKeep(false); setChats([]); setPick(""); setNoteText(""); setReadText(""); setNamed(false); setTool("chat"); setTabs([]);
+    dispatch({ type: "deleted" });
+  });
+
+  const stage: Stage | null = flow.step === "question_en" ? "en" : flow.step === "question_hi" ? "hi" : flow.step === "retry" ? "retry" : null;
+  const report = (type: EventType) => () => log(type, { question_id: flow.questionId });
+
+
+  useEffect(() => {
+    const key = flow.questionId + stage;
+    if (!stage || shownKey.current === key) return;
+    shownKey.current = key;
+    shownAt.current = performance.now();
+    log("question_shown", { question_id: flow.questionId, stage });
+  }, [stage, flow.questionId]);
+
+  useEffect(() => {
+    if (!flow.pair) return;
+    setChats((all) => all.some((c) => c.id === flow.questionId)
+      ? all.map((c) => (c.id === flow.questionId ? { ...c, flow, answers } : c))
+      : [{ id: flow.questionId, flow, answers, pinned: false }, ...all]);
+  }, [flow, answers]);
+
+  const restart = () => { dispatch({ type: "restart" }); setDraft(""); setAnswers({}); setSent([]); setError(""); setPick(""); };
+  const starting = flow.step === "start" || flow.step === "consent";
+  const tooLong = starting && draft.length > 4000;
+  const ready = !busy && !tooLong && !!draft.trim() && (starting ? !!name.trim() : !!stage);
+  const later = () => { setMenu(false); setSoon(true); setTimeout(() => setSoon(false), 2500); };
+  const icon = (d: string) => <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d={d} /></svg>;
+  const welcome = starting && !pending && !pick;
+  const passage = flow.passage || pending;
+  const long = passage.length > 300;
+  const narrowClose = () => { if (window.innerWidth <= 736) setSide(false); };
+  const open = (c: Chat) => { setTool("chat"); dispatch({ type: "open", flow: c.flow }); setAnswers(c.answers); setDraft(""); setSent([]); setError(""); setFull(false); setPick(""); narrowClose(); };
+  const title = flow.pair ? chatTitle(flow.pair.key_terms_en) : "";
+  const list = (label: string, pinned: boolean) => {
+    const items = chats.filter((c) => c.pinned === pinned && chatTitle(c.flow.pair!.key_terms_en).toLowerCase().includes((query ?? "").toLowerCase()));
+    return (
+      <>
+        <h3>{label}</h3>
+        {items.map((c) => (
+          <div key={c.id} className={c.id === flow.questionId ? "chat on" : "chat"}>
+            <button disabled={busy} onClick={() => open(c)}>{chatTitle(c.flow.pair!.key_terms_en)}</button>
+            <button className="pin" aria-label={pinned ? t.unpin : t.pin} title={pinned ? t.unpin : t.pin} onClick={() => setChats(chats.map((x) => (x.id === c.id ? { ...x, pinned: !pinned } : x)))}>{pinned ? "★" : "☆"}</button>
+          </div>
+        ))}
+        {!pinned && !chats.length && <p className="hint">{t.noChats}</p>}
+      </>
+    );
+  };
+  const box = reply?.label ?? (starting ? t.passage : t.answer);
+  const send = () => { if (!ready) return; if (!starting) submit(stage!, draft); else if (reply) { const text = draft; reply.send(text).then((ok) => ok && setDraft((d) => (d === text ? "" : d))); } else { setPick(draft.trim()); setFull(false); setDraft(""); setError(""); } };
+
+  // the chat stays mounted while hidden, so switching tabs loses nothing
+  const openTab = (x: Tab) => { setTool(x); if (x !== "chat" && !tabs.includes(x)) setTabs([...tabs, x]); narrowClose(); };
+  const closeTab = (x: Tab) => { setTabs(tabs.filter((y) => y !== x)); setTool("chat"); };
+  const picker = (
+    <select aria-label={t.language} value={lang} onChange={(e) => setLang(e.target.value as Lang)}>
+      <option value="en">English</option>
+      <option value="hi">हिन्दी</option>
+    </select>
+  );
+  // whole tenths, so repeated steps do not drift to 0.7999999
+  const resize = (d: number) => change({ ...settings, textScale: Math.round(settings.textScale * 10 + d) / 10 });
+  const me = (text?: string) => text && <div className="me">{text}</div>;
+  const bot = (text: string, l: Lang) => <p className="bot question" lang={l}>{text}</p>;
+  const result = flow.result;
+  const copy = result && verdictCopy[result.verdict];
+  const ex = result?.explanation;
+  const reports: [EventType, string][] = [["dispute", t.dispute], ["report_hindi", t.badHindi], ["report_unclear", t.unclear]];
+
+  return (
+    <>
+      <div className={side ? "shell" : "shell closed"} {...((flow.step === "consent" ? { inert: "" } : {}) as object)}>
+        {side && (
+          <aside>
+            <div className="side-top">
+              <span className="brand">{t.brand}</span>
+              <button className="tool" aria-label={t.search} onClick={() => setQuery(query === null ? "" : null)}>{icon("M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l4 4")}</button>
+              <button className="tool" aria-label={t.side} onClick={() => setSide(false)}>{icon("M4 5h16v14H4zM9 5v14")}</button>
+            </div>
+            {query !== null && <input className="search" autoFocus aria-label={t.search} placeholder={t.search} value={query} onChange={(e) => setQuery(e.target.value)} />}
+            <nav>
+              <button disabled={busy} onClick={() => { restart(); setTool("chat"); narrowClose(); }}>{icon("M12 5H5v14h14v-7M17 4l3 3-9 9H8v-3z")}{t.fresh}</button>
+              <button onClick={later}>{icon("M5 4v16M10 4v16M14 5l5 15")}{t.lib}</button>
+              <button onClick={() => openTab("notes")}>{icon("M6 3h9l4 4v14H6zM9 12h7M9 16h7")}{t.notes}</button>
+              <button onClick={() => openTab("reader")}>{icon("M12 6c-2-2-5-2-8-1v13c3-1 6-1 8 1 2-2 5-2 8-1V5c-3-1-6-1-8 1zM12 6v13")}{t.reader}</button>
+              {confirming ? (
+                <div className="sub">
+                  <p>{t.delQ}</p>
+                  <button className="danger" disabled={busy} onClick={remove}>{t.yes}</button>
+                  <button onClick={() => setConfirming(false)}>{t.no}</button>
+                </div>
+              ) : <button disabled={busy} onClick={() => setConfirming(true)}>{icon("M5 7h14M10 4h4M7 7l1 13h8l1-13")}{t.del}</button>}
+            </nav>
+            <div className="history">
+              {chats.some((c) => c.pinned) && list(t.pinned, true)}
+              {list(t.recents, false)}
+            </div>
+            {name.trim() && (
+              <div className="user">
+                <i aria-hidden="true">{name.trim().slice(0, 2).toUpperCase()}</i>
+                <span>{name.trim()}<small>{t.student}</small></span>
+              </div>
+            )}
+          </aside>
+        )}
+        <main className={welcome && tool === "chat" ? "empty" : ""}>
+          <header>
+            {!side && <button className="tool" aria-label={t.side} onClick={() => setSide(true)}>{icon("M4 5h16v14H4zM9 5v14")}</button>}
+            <span className="title">{title}</span>
+            <div className="stepper">
+              <button aria-label={t.smaller} title={t.smaller} disabled={settings.textScale <= 0.5} onClick={() => resize(-1)}>−</button>
+              <span aria-live="polite">{settings.textScale}x</span>
+              <button aria-label={t.bigger} title={t.bigger} disabled={settings.textScale >= 1.5} onClick={() => resize(1)}>+</button>
+            </div>
+            <button className="dysmode" aria-pressed={!!settings.readingFont} onClick={() => change({ ...settings, readingFont: !settings.readingFont })}>{t.font}</button>
+            <button className="tool" aria-label={t.light} title={t.light} aria-pressed={!!settings.light} onClick={() => change({ ...settings, light: !settings.light })}>{icon(settings.light ? "M20 14A8 8 0 1110 4a7 7 0 0010 10z" : "M12 8a4 4 0 100 8 4 4 0 000-8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.500 17.500L5 19")}</button>
+            {picker}
+          </header>
+          {tool !== "chat" && (
+            <nav className="tabs">
+              {(["chat", ...tabs] as Tab[]).map((x) => <button key={x} aria-current={tool === x ? "page" : undefined} onClick={() => setTool(x)}>{x === "chat" ? title || t.chatTab : x === "notes" ? t.notes : t.reader}</button>)}
+            </nav>
+          )}
+          {tabs.includes("notes") && <div className="scroll" hidden={tool !== "notes"}><Notes text={noteText} onText={setNoteText} session={session} t={t} onClose={() => closeTab("notes")} /></div>}
+          {tabs.includes("reader") && <div className="scroll" hidden={tool !== "reader"}><Reader text={readText} onText={setReadText} t={t} onClose={() => closeTab("reader")} /></div>}
+          <div className="chatview" hidden={tool !== "chat"}>
+          <div className="scroll">
+            <div className="column" aria-live="polite">
+              {welcome ? (
+                <div className="welcome">
+                  <div className="orb" aria-hidden="true" />
+                  <p>{named ? `${t.greet}, ${name.trim()}` : t.hello}</p>
+                  <h1>{t.ask}</h1>
+                </div>
+              ) : pick && starting && !pending ? (
+                <>
+                  <div className="me">
+                    {pick.length > 300 && !full ? pick.slice(0, 300).trimEnd() + "…" : pick}
+                    {pick.length > 300 && <button className="more" aria-expanded={full} onClick={() => setFull(!full)}>{full ? t.less + " ˄" : t.more + " ˅"}</button>}
+                  </div>
+                  <StudyPanel key={pick} text={pick} session={session} t={t} onReply={setReply} onAsk={() => start(name.trim(), pick)} />
+                </>
+              ) : (
+                <>
+                  <div className="me">
+                    {long && !full ? passage.slice(0, 300).trimEnd() + "…" : passage}
+                    {long && <button className="more" aria-expanded={full} onClick={() => setFull(!full)}>{full ? t.less + " ˄" : t.more + " ˅"}</button>}
+                  </div>
+                  {flow.pair && <>
+                  {bot(flow.pair.question_en, "en")}
+                  {me(answers.en)}
+                  {flow.enCorrect === false && <><p className="hint">{t.sameQ}</p>{bot(flow.pair!.question_hi, "hi")}{me(answers.hi)}</>}
+                  {result && copy && (
+                    <div className="bot">
+                      <h2 className={result.verdict}>{lang === "hi" ? copy.titleHi : copy.titleEn}</h2>
+                      <p>{lang === "hi" ? copy.bodyHi : copy.bodyEn}</p>
+                      {ex && (
+                        <>
+                          {ex.needs_review && <p className="unsure" role="note">{t.unsure}</p>}
+                          <p className="pre">{ex.text_hinglish}</p>
+                          {ex.term_ladder.map((x) => (
+                            <dl key={x.term_en}>
+                              <dt>English</dt><dd><strong>{x.term_en}</strong></dd>
+                              <dt>{t.everyday}</dt><dd lang="hi">{x.everyday_hi}</dd>
+                              <dt>{t.formal}</dt><dd lang="hi">{x.formal_hi}</dd>
+                            </dl>
+                          ))}
+                          <p className="hint">{t.source}</p>
+                          <blockquote>{ex.source_line}</blockquote>
+                        </>
+                      )}
+                      <div className="chips">
+                        {flow.step === "result" && result.verdict === "concept_gap" && <button className="primary" onClick={() => dispatch({ type: "retry_started" })}>{t.again}</button>}
+                        {reports.map(([type, label]) => (
+                          <button key={type} disabled={sent.includes(type)} onClick={() => { setSent([...sent, type]); report(type)(); if (type === "dispute") dispatch({ type: "dispute" }); }}>{label}</button>
+                        ))}
+                      </div>
+                      {sent.length > 0 && <p className="hint" role="status">{t.noted}</p>}
+                    </div>
+                  )}
+                  {(flow.step === "retry" || flow.step === "done") && bot(flow.pair!.question_en, "en")}
+                  {me(answers.retry)}
+                  {flow.step === "done" && <p className="bot">{flow.retryCorrect ? t.right : t.notYet}</p>}
+                  {me(pending)}
+                  </>}
+                </>
+              )}
+              {flow.pair && !pick && !pending && <CopyButton label={t.copy} done={t.copied} text={result && copy ? [lang === "hi" ? copy.titleHi : copy.titleEn, lang === "hi" ? copy.bodyHi : copy.bodyEn, ex?.text_hinglish].filter(Boolean).join("\n\n") : flow.enCorrect === false ? flow.pair.question_hi : flow.pair.question_en} />}
+              {busy && <p className="thinking" role="status"><i aria-hidden="true" />{t.thinking}</p>}
+              {error && <p className="error" role="alert">{error}</p>}
+              <div ref={end} />
+            </div>
+          </div>
+          {(starting || stage) ? (
+            <div className={big ? "dock big" : "dock"} onKeyDown={(e) => { if (e.key === "Escape") { setBig(false); setMenu(false); } }}>
+              {menu && (
+                <div className="menu">
+                  <button onClick={later}>{icon("M20 11l-8.5 8.5a5 5 0 01-7-7L13 4a3.5 3.5 0 015 5l-8.5 8.5a2 2 0 01-3-3L14 7")}<b>{t.upload}</b><span>{t.uploadSub}</span></button>
+                  <button onClick={later}>{icon("M4 7h16v13H4zM7 4h10")}<b>{t.library}</b><span>{t.librarySub}</span></button>
+                </div>
+              )}
+              <div className={!pending && (big || draft.length > 200) ? "composer tall" : "composer"}>
+                <button className="tool" aria-label={t.add} aria-expanded={menu} onClick={() => setMenu(!menu)}>{icon("M12 5v14M5 12h14")}</button>
+                <textarea aria-label={box} placeholder={box} rows={1} value={pending ? "" : draft}
+                  onChange={(e) => setDraft(e.target.value)} onFocus={() => setMenu(false)}
+                  onPaste={(e) => {
+                    const text = e.clipboardData.getData("text");
+                    if (!starting || reply || !text.includes("\n")) return;
+                    e.preventDefault();
+                    const { selectionStart: a, selectionEnd: b } = e.currentTarget;
+                    setDraft(draft.slice(0, a) + reflow(text) + draft.slice(b));
+                  }}
+                  onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
+                <button className="tool" aria-label={t.dictate} title={t.dictate} onClick={later}>{icon("M12 3a3 3 0 00-3 3v6a3 3 0 006 0V6a3 3 0 00-3-3zM5 11a7 7 0 0014 0M12 18v3")}</button>
+                {!pending && (big || draft.length > 200) && <button className="tool grow" aria-label={big ? t.shrink : t.expand} title={big ? t.shrink : t.expand} onClick={() => setBig(!big)}>{icon(big ? "M20 4l-6 6M14 5v5h5M4 20l6-6M5 14h5v5" : "M14 10l6-6M15 4h5v5M10 14l-6 6M4 15v5h5")}</button>}
+                {draft.trim() && !pending
+                  ? <button className="primary send" aria-label={starting ? t.send : t.check} disabled={!ready} onClick={send}>{icon("M12 19V5M6 11l6-6 6 6")}</button>
+                  : <button className="primary send" aria-label={t.voice} title={t.voice} onClick={later}>{icon("M4 10v4M8 6v12M12 9v6M16 5v14M20 10v4")}</button>}
+              </div>
+              {soon && <p className="hint note" role="status">{t.soon}</p>}
+              {draft.length > 3500 && <p className={"note " + (tooLong ? "error" : "hint")}>{tooLong ? t.tooLong : `${draft.length} / 4000`}</p>}
+            </div>
+          ) : <div className="composer done"><button className="primary" onClick={restart}>{t.fresh}</button></div>}
+          </div>
+        </main>
+      </div>
+      {flow.step === "consent" && !named && (
+        <div className="overlay">
+          <form className="modal" role="dialog" aria-modal="true" aria-labelledby="nt" onSubmit={(e) => { e.preventDefault(); if (name.trim()) setNamed(true); }}>
+            <div className="modal-head"><h2 id="nt">{t.hello}</h2>{picker}</div>
+            <label className="field">{t.name}<input autoFocus maxLength={60} autoComplete="given-name" value={name} onChange={(e) => setName(e.target.value)} /></label>
+            <button className="primary" disabled={!name.trim()}>{t.next}</button>
+          </form>
+        </div>
+      )}
+      {flow.step === "consent" && named && (
+        <div className="overlay">
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="ct">
+            <div className="modal-head"><h2 id="ct">{t.hiName} {name.trim()}, {t.consentTitle}</h2>{picker}</div>
+            <p>{t.consent}</p>
+            <label><input type="checkbox" checked={adult} onChange={(e) => setAdult(e.target.checked)} />{t.adult}</label>
+            <label><input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} />{t.keep}</label>
+            <button className="primary" disabled={!adult} onClick={() => { log("consent", { store_answers: keep }, ""); dispatch({ type: "consented", storeAnswers: keep }); }}>{t.go}</button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+===== frontend/src/StudyPanel.tsx
+import { useState } from "react";
+import { save, docxBlob, pdfBlob } from "./download";
+import CopyButton from "./CopyButton";
+import Sentences, { type Reply } from "./Sentences";
+import * as api from "./api";
+import type { strings, Lang } from "./i18n";
+
+type T = (typeof strings)[Lang];
+const langs: [api.StudyLang, string][] = [["en", "English"], ["hi", "हिन्दी"], ["hinglish", "Hinglish"]];
+
+function Quiz({ questions, t }: { questions: api.Study["questions"]; t: T }) {
+  const [picked, setPicked] = useState<Record<number, number>>({});
+  return <>{questions.map((q, i) => (
+    <div key={i} className="bot">
+      <p>{q.question}</p>
+      <div className="chips">{q.options.map((o, j) => <button key={j} aria-pressed={picked[i] === j} disabled={i in picked && picked[i] !== j} onClick={() => setPicked({ ...picked, [i]: j })}>{o}</button>)}</div>
+      {i in picked && <p className="hint" role="status">{picked[i] === q.answer ? t.correct : `${t.answerIs} ${q.options[q.answer]}`}</p>}
+    </div>
+  ))}</>;
+}
+
+// actions, then a language, then the result
+export default function StudyPanel({ text, session, t, only, onAsk, onReply }: { text: string; session: string; t: T; only?: api.Action; onAsk?: () => void; onReply?: (r: Reply | null) => void }) {
+  const [action, setAction] = useState<api.Action | undefined>(only);
+  const [out, setOut] = useState<api.Study>();
+  const [length, setLength] = useState<api.Length>("standard");
+  const [state, setState] = useState<"" | "busy" | "failed">("");
+  const run = async (language: api.StudyLang) => {
+    setState("busy"); setOut(undefined);
+    try { setOut(await api.study(session, text, action!, language, length)); setState(""); }
+    catch { setState("failed"); }
+  };
+  const actions: [api.Action, string][] = [["notes", t.notes], ["summarise", t.summarise], ["quiz", t.quiz], ["explain", t.explain]];
+  const off = state === "busy" || !text.trim() || text.length > 4000;
+  return (
+    <div className="bot">
+      {!only && <div className="chips">
+        {actions.map(([a, label]) => <button key={a} aria-pressed={action === a} disabled={state === "busy"} onClick={() => { setAction(a); setOut(undefined); setState(""); }}>{label}</button>)}
+        {onAsk && <button onClick={onAsk}>{t.askBtn}</button>}
+      </div>}
+      {action === "summarise" && <div className="chips">{(["tldr", "standard", "detailed"] as const).map((l) => <button key={l} aria-pressed={length === l} disabled={state === "busy"} onClick={() => { setLength(l); setOut(undefined); }}>{t[l]}</button>)}</div>}
+      {action === "explain" && onReply && <Sentences passage={text} session={session} t={t} onReply={onReply} />}
+      {action && action !== "explain" && <><p className="hint">{t.chooseLang}</p>
+        <div className="chips">{langs.map(([l, label]) => <button key={l} disabled={off} onClick={() => run(l)}>{label}</button>)}</div></>}
+      {text.length > 4000 && <p className="error">{t.tooLong}</p>}
+      {state === "busy" && <p className="thinking" role="status"><i aria-hidden="true" />{t.thinking}</p>}
+      {state === "failed" && <p className="error" role="alert">{t.failed}</p>}
+      {out && (action === "quiz" ? <Quiz key={out.questions[0]?.question} questions={out.questions} t={t} />
+        : only === "notes" ? <NotesOut initial={out.text} t={t} />
+        : <p className="pre">{out.text}</p>)}
+      {out && only !== "notes" && <CopyButton label={t.copy} done={t.copied} text={action === "quiz" ? out.questions.map((q, i) => `${i + 1}. ${q.question}\n${q.options.map((o) => `- ${o}`).join("\n")}`).join("\n\n") : out.text} />}
+    </div>
+  );
+}
+
+function NotesOut({ initial, t }: { initial: string; t: T }) {
+  const [text, setText] = useState(initial);
+  return (
+    <>
+      <textarea aria-label={t.notes} value={text} onChange={(e) => setText(e.target.value)} />
+      <div className="chips" role="group" aria-label={t.download}>
+        <span className="hint">{t.download}:</span>
+        <button onClick={() => save(pdfBlob(text), "bodhi-notes.pdf")}>.pdf</button>
+        <button onClick={async () => save(await docxBlob(text), "bodhi-notes.docx")}>.docx</button>
+        <button onClick={() => save(new Blob([text], { type: "text/plain;charset=utf-8" }), "bodhi-notes.txt")}>.txt</button>
+      </div>
+      <CopyButton label={t.copy} done={t.copied} text={text} />
+    </>
+  );
+}
+===== frontend/src/Reader.tsx
+import { useEffect, useRef, useState } from "react";
+import { stats } from "./text";
+import { pasteReflowed, reflow } from "./text";
+import type { strings, Lang } from "./i18n";
+
+export default function Reader({ text, onText, t, onClose }: { text: string; onText: (s: string) => void; t: (typeof strings)[Lang]; onClose: () => void }) {
+  const [size, setSize] = useState(100);
+  const [gap, setGap] = useState(18);
+  const [font, setFont] = useState(true);
+  const [auto, setAuto] = useState(false);
+  const [delay, setDelay] = useState(3); // tenths of a second between scroll steps
+  const [speaking, setSpeaking] = useState(false);
+  const page = useRef<HTMLDivElement>(null);
+  const { words, sentences, minutes: m } = stats(text);
+  const minutes = words ? m : 0;
+  const canSpeak = "speechSynthesis" in window;
+
+  useEffect(() => {
+    if (!auto) return;
+    const id = setInterval(() => page.current?.closest(".scroll")?.scrollBy(0, 4), delay * 100);
+    return () => clearInterval(id);
+  }, [auto, delay]);
+  useEffect(() => () => window.speechSynthesis?.cancel(), []);
+
+  const speak = () => {
+    window.speechSynthesis.cancel();
+    setSpeaking(!speaking);
+    if (speaking) return;
+    // one utterance per sentence: some browsers cut off long ones
+    sentences.forEach((s, i) => {
+      const u = new SpeechSynthesisUtterance(s);
+      u.lang = /[\u0900-\u097F]/.test(s) ? "hi-IN" : "en-IN";
+      u.rate = 0.9;
+      if (i === sentences.length - 1) u.onend = () => setSpeaking(false);
+      window.speechSynthesis.speak(u);
+    });
+  };
+  const step = (label: string, sign: string, off: boolean, go: () => void) => <button aria-label={label} title={label} disabled={off} onClick={go}>{sign}</button>;
+
+  return (
+    <section className="sheet" aria-label={t.reader}>
+      <div className="modal-head"><h2>{t.reader}</h2><button onClick={onClose}>{t.close}</button></div>
+      <textarea className="input" onPaste={(e) => pasteReflowed(e, onText)} aria-label={t.paste} placeholder={t.paste} value={text} onChange={(e) => { window.speechSynthesis?.cancel(); setSpeaking(false); onText(e.target.value); }} />
+      <div className="toolbar">
+        <span>{step(t.smaller, "A−", size <= 50, () => setSize(size - 10))}{size}%{step(t.bigger, "A+", size >= 150, () => setSize(size + 10))}</span>
+        <span>{step(t.spacingLess, "≡−", gap <= 10, () => setGap(gap - 1))}{(gap / 10).toFixed(1)}{step(t.spacingMore, "≡+", gap >= 30, () => setGap(gap + 1))}</span>
+        <button aria-pressed={font} onClick={() => setFont(!font)}>{t.font}</button>
+        <button aria-pressed={auto} onClick={() => setAuto(!auto)}>{t.scroll}</button>
+        <span>{t.speed}{step(t.faster, "−", delay <= 1, () => setDelay(delay - 1))}{(delay / 10).toFixed(1)}s{step(t.slower, "+", delay >= 10, () => setDelay(delay + 1))}</span>
+        {canSpeak && <button aria-pressed={speaking} onClick={speak}>{speaking ? t.stop : t.speak}</button>}
+      </div>
+      <dl className="stats">
+        {[[words, t.wordCount], [sentences.length, t.sentences], [minutes, t.minutes]].map(([n, label]) => <div key={label}><dd>{n}</dd><dt>{label}</dt></div>)}
+      </dl>
+      <div ref={page} className={font ? "page dys" : "page"} tabIndex={0} style={{ fontSize: `${(1.2 * size) / 100}rem`, lineHeight: gap / 10 }}>{reflow(text)}</div>
+    </section>
+  );
+}
+===== frontend/src/Sentences.tsx
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import * as api from "./api";
+import { sentences } from "./text";
+import type { strings, Lang } from "./i18n";
+
+// what the chat composer sends to while a doubt or an exam attempt is open
+export type Reply = { label: string; send: (text: string) => Promise<boolean> };
+type Turn = { me: string; out: api.Tutor };
+const styles: [api.Style, string][] = [["hinglish", "Hinglish"], ["en", "Simple English"], ["hi", "हिन्दी"]];
+
+export default function Sentences({ passage, session, t, onReply }: { passage: string; session: string; t: (typeof strings)[Lang]; onReply: (r: Reply | null) => void }) {
+  const [list, setList] = useState(() => sentences(passage));
+  const [at, setAt] = useState(0);
+  const [style, setStyle] = useState<api.Style>("hinglish");
+  const [mode, setMode] = useState<"ask" | "express" | null>(null);
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [state, setState] = useState<"" | "busy" | "failed">("");
+  const sentence = list[at] ?? "";
+
+  const run = async (action: api.TutorAction, me: string, input = "") => {
+    if (state === "busy") return false;
+    setState("busy");
+    try {
+      const history = turns.slice(-3).flatMap((x) => [x.me, x.out.text ?? ""]);
+      const out = await api.tutor({ session_id: session, passage, sentence, style, action, input, history });
+      setTurns((all) => [...all, { me, out }]);
+      setState("");
+      return true;
+    } catch { setState("failed"); return false; }
+  };
+
+  // a ref keeps the sender current without re-registering (and re-rendering the app) on every render
+  const latest = useRef(run);
+  latest.current = run;
+  useEffect(() => {
+    onReply(mode && { label: mode === "ask" ? t.doubtBox : t.examBox, send: (s) => latest.current(mode, s, s) });
+  }, [mode, t]);
+  useEffect(() => () => onReply(null), []);
+
+  const chip = (label: string, go: () => void, pressed?: boolean, off = false) => <button key={label} aria-pressed={pressed} disabled={off || state === "busy"} onClick={go}>{label}</button>;
+  const move = (n: number) => { setAt(n); setMode(null); };
+  const line = (label: string, text?: ReactNode) => text ? <p><span className="hint">{label}: </span>{text}</p> : null;
+
+  return (
+    <div className="bot">
+      {turns.map(({ me, out }, i) => (
+        <div key={i} className="bot">
+          <div className="me">{me}</div>
+          {out.source && <p className="hint">{out.source === "passage" ? t.fromBook : t.extra}</p>}
+          {out.unsure && <p className="unsure" role="note">{t.unsure}</p>}
+          {out.text && <p className="pre">{out.text}</p>}
+          {out.tip && <p className="hint">{out.tip}</p>}
+          {!!out.terms?.length && <div className="chips">{out.terms.map((w) => chip(w, () => run("word", w, w)))}</div>}
+          {out.meaning_here && <p>{out.meaning_here}</p>}
+          {line(t.everydayUse, out.everyday_meaning)}
+          {line(t.confused, out.confused_with)}
+          {line(t.examUse, out.exam_use)}
+          {line(t.formal, out.formal_hi)}
+          {out.starter && <p>{out.starter}</p>}
+          {line(t.wrong, out.incorrect_points?.join("; "))}
+          {line(t.missing, out.missing_points?.join("; "))}
+          {out.rewrite && <><p className="hint">{t.yourAnswer}</p><blockquote>{out.rewrite}</blockquote></>}
+        </div>
+      ))}
+      <p className="hint">{t.source} · {at + 1} / {list.length}</p>
+      <blockquote>{sentence}</blockquote>
+      <div className="chips">
+        {chip(t.prev, () => move(at - 1), undefined, at === 0)}
+        {chip(t.next1, () => move(at + 1), undefined, at >= list.length - 1)}
+        {chip(t.join, () => setList([...list.slice(0, at), `${sentence} ${list[at + 1]}`, ...list.slice(at + 2)]), undefined, at >= list.length - 1)}
+      </div>
+      <div className="chips">{styles.map(([s, label]) => chip(label, () => setStyle(s), style === s))}</div>
+      <div className="chips">
+        {(["meaning", "example", "why"] as const).map((a) => chip(t[a], () => { setMode(null); run(a, t[a]); }))}
+        {chip(t.doubt, () => setMode(mode === "ask" ? null : "ask"), mode === "ask")}
+        {chip(t.exam, () => setMode(mode === "express" ? null : "express"), mode === "express")}
+      </div>
+      {state === "busy" && <p className="thinking" role="status"><i aria-hidden="true" />{t.thinking}</p>}
+      {state === "failed" && <p className="error" role="alert">{t.failed}</p>}
+    </div>
+  );
+}
+===== frontend/src/types.ts
+export type Verdict = "understood" | "language_gap" | "concept_gap";
+export type Stage = "en" | "hi" | "retry";
+export interface QuestionPair { question_en: string; question_hi: string; answer_key: string; key_terms_en: string[]; source_line: string }
+export interface GradeResult { correct: boolean; note_hi: string }
+export interface TermEntry { term_en: string; everyday_hi: string; formal_hi: string }
+export interface Explanation { text_hinglish: string; term_ladder: TermEntry[]; source_line: string; needs_review: boolean }
+export interface ExplainResponse { verdict: Verdict; explanation: Explanation | null }
+export type EventType = "consent" | "question_shown" | "answer" | "verdict" | "dispute" | "report_hindi" | "report_unclear";
+===== frontend/src/copy.ts
+import type { Verdict } from "./types";
+
+export const FORBIDDEN_PHRASES = ["bad at english", "weak in english", "poor english"];
+
+// TEACHER REVIEW
+export const verdictCopy: Record<Verdict, { titleEn: string; bodyEn: string; titleHi: string; bodyHi: string }> = {
+  understood: {
+    titleEn: "You’ve got this idea", bodyEn: "You answered the English question correctly.",
+    titleHi: "आपको यह idea समझ आ गया है", bodyHi: "आपने English वाले सवाल का सही जवाब दिया।",
+  },
+  language_gap: {
+    titleEn: "You know the idea. Learn these words next.", bodyEn: "Your Hindi answer was right. The English wording got in the way.",
+    titleHi: "Idea आपको पता है, अब ये शब्द सीखिए", bodyHi: "Hindi में आपका जवाब सही था। रुकावट English के शब्दों में थी।",
+  },
+  concept_gap: {
+    titleEn: "Let’s try this idea another way", bodyEn: "It was tricky in both languages, so here is a fresh explanation.",
+    titleHi: "इस idea को दूसरे तरीके से देखते हैं", bodyHi: "दोनों भाषाओं में यह मुश्किल लगा, इसलिए एक नया explanation पढ़िए।",
+  },
+};
+===== frontend/src/i18n.ts
+export type Lang = "en" | "hi";
+const en = {
+  brand: "Bodhi", hello: "Hello, I’m Bodhi", ask: "What are you studying today?",
+  consentTitle: "before we start", hiName: "Hi", upload: "Add photos & files", uploadSub: "Upload from computer", library: "Add from library", librarySub: "Browse and search your files", add: "Add", dictate: "Dictate", voice: "Voice mode", soon: "Coming soon.", search: "Search chats", side: "Toggle sidebar", lib: "Library", moreNav: "More", pinned: "Pinned", recents: "Recents", pin: "Pin", unpin: "Unpin", student: "Student", font: "Dyslexic Mode", noChats: "No chats yet", thinking: "Bodhi is thinking", more: "Show more", less: "Show less", expand: "Expand", shrink: "Shrink",
+  consent: "Bodhi stores your first name, a random session ID, which answers were right or wrong, how long you took and which buttons you pressed. Your passage and answers are sent to Google’s Gemini service to create and check questions. Please do not type personal details.",
+  adult: "I am 18 or older. (required)", keep: "You may also store the text of my answers to improve Bodhi. (optional)", go: "Continue", next: "Next", greet: "Hello",
+  name: "First name", passage: "Passage, in English", answer: "Your answer", askBtn: "Check my understanding", meaning: "Meaning", example: "Example", why: "Why?", prev: "Previous", next1: "Next sentence", join: "Join with next", doubt: "Ask a doubt", exam: "Write it for the exam", doubtBox: "Your doubt", examBox: "Explain it in your own words", fromBook: "From your textbook", extra: "Additional explanation", everydayUse: "Everyday meaning", confused: "Don’t confuse with", examUse: "In an exam", missing: "You could add", wrong: "Check this again", yourAnswer: "Your idea in exam English", check: "Check my answer", wait: "Thinking…",
+  tooLong: "Please shorten your passage to 4000 characters.", sameQ: "The same question, now in Hindi.",
+  unsure: "I’m not sure this explanation is fully right. Please check it against your textbook.",
+  source: "From your passage", everyday: "Everyday Hindi", formal: "Formal Hindi",
+  again: "Ask me again", fresh: "New passage", dispute: "That is not what happened", badHindi: "This Hindi looks wrong", unclear: "This question was unclear", noted: "Noted. Thank you.",
+  right: "That’s right this time. Keep going.", notYet: "This idea is worth another look. Reread the line from your passage or ask your teacher.",
+  del: "Delete my data", delQ: "Delete everything stored for this session? This can’t be undone.", yes: "Yes, delete it", no: "Keep it",
+  light: "Light mode", smaller: "Smaller text", bigger: "Larger text", notes: "Make Notes", download: "Download", close: "Close", reader: "Dyslexic reader", spacingLess: "Less line spacing", spacingMore: "More line spacing", scroll: "Auto-scroll", speak: "Speak", stop: "Stop", wordCount: "Words", sentences: "Sentences", minutes: "Minutes to read", send: "Send", summarise: "Summarise", quiz: "Take a Quiz", explain: "Explain", chooseLang: "Choose a language", paste: "Paste or type your text", correct: "Correct.", answerIs: "The answer is", copy: "Copy", copied: "Copied", tldr: "TL;DR", standard: "Standard", detailed: "Detailed", speed: "Scroll delay", slower: "Slower", faster: "Faster", chatTab: "Chat", text: "Text", contrast: "Contrast", language: "Language", failed: "Couldn’t reach Bodhi. Please try again.",
+};
+// TEACHER REVIEW: all Hindi strings
+const hi: typeof en = {
+  brand: "बोधि", hello: "नमस्ते, मैं बोधि हूँ", ask: "आज आप क्या पढ़ रहे हैं?",
+  consentTitle: "शुरू करने से पहले", hiName: "नमस्ते", upload: "Photos और files जोड़ें", uploadSub: "Computer से upload करें", library: "Library से जोड़ें", librarySub: "अपनी files खोजें", add: "जोड़ें", dictate: "बोलकर लिखें", voice: "Voice mode", soon: "जल्द आ रहा है।", search: "Chats खोजें", side: "Sidebar खोलें या बंद करें", lib: "Library", moreNav: "और", pinned: "Pin किए हुए", recents: "हाल के", pin: "Pin करें", unpin: "Pin हटाएँ", student: "विद्यार्थी", font: "Dyslexic Mode (English)", noChats: "अभी कोई chat नहीं", thinking: "बोधि सोच रहा है", more: "और दिखाएँ", less: "कम दिखाएँ", expand: "बड़ा करें", shrink: "छोटा करें",
+  consent: "बोधि आपका पहला नाम, एक random session ID, कौन से जवाब सही या गलत थे, आपको कितना समय लगा और आपने कौन से button दबाए, यह सब save करता है। सवाल बनाने और जाँचने के लिए आपका passage और जवाब Google की Gemini service को भेजे जाते हैं। कृपया निजी जानकारी न लिखें।",
+  adult: "मेरी उम्र 18 साल या उससे ज़्यादा है। (ज़रूरी)", keep: "बोधि को बेहतर बनाने के लिए आप मेरे जवाबों का text भी save कर सकते हैं। (वैकल्पिक)", go: "आगे बढ़ें", next: "आगे", greet: "नमस्ते",
+  name: "पहला नाम", passage: "Passage (English में)", answer: "आपका जवाब", askBtn: "मेरी समझ जाँचें", meaning: "मतलब", example: "उदाहरण", why: "क्यों?", prev: "पिछला", next1: "अगला वाक्य", join: "अगले से जोड़ें", doubt: "Doubt पूछें", exam: "Exam के लिए लिखें", doubtBox: "आपका doubt", examBox: "अपने शब्दों में समझाएँ", fromBook: "आपकी textbook से", extra: "अतिरिक्त explanation", everydayUse: "आम मतलब", confused: "इससे अलग है", examUse: "Exam में", missing: "आप यह जोड़ सकते हैं", wrong: "इसे दोबारा देखें", yourAnswer: "आपका idea, exam English में", check: "मेरा जवाब जाँचें", wait: "सोच रहा हूँ…",
+  tooLong: "कृपया passage को 4000 characters तक छोटा करें।", sameQ: "वही सवाल, अब Hindi में।",
+  unsure: "मुझे पक्का नहीं है कि यह explanation पूरी तरह सही है। अपनी textbook से मिला लें।",
+  source: "आपके passage से", everyday: "आसान हिन्दी", formal: "औपचारिक हिन्दी",
+  again: "फिर से पूछें", fresh: "नया passage", dispute: "ऐसा नहीं हुआ था", badHindi: "यह हिन्दी गलत लगती है", unclear: "सवाल साफ़ नहीं था", noted: "नोट कर लिया। धन्यवाद।",
+  right: "इस बार सही है। ऐसे ही आगे बढ़ें।", notYet: "इस idea को एक बार और देखिए। अपने passage की line दोबारा पढ़ें या teacher से पूछें।",
+  del: "मेरा data हटाएँ", delQ: "इस session का सारा data हटा दें? इसे वापस नहीं लाया जा सकता।", yes: "हाँ, हटाएँ", no: "रहने दें",
+  light: "Light mode", smaller: "Text छोटा करें", bigger: "Text बड़ा करें", notes: "Notes बनाएँ", download: "Download करें", close: "बंद करें", reader: "Dyslexic reader", spacingLess: "Line spacing कम करें", spacingMore: "Line spacing बढ़ाएँ", scroll: "Auto-scroll", speak: "सुनें", stop: "रोकें", wordCount: "शब्द", sentences: "वाक्य", minutes: "पढ़ने के मिनट", send: "भेजें", summarise: "सारांश", quiz: "Quiz लें", explain: "समझाएँ", chooseLang: "भाषा चुनें", paste: "अपना text यहाँ लिखें या paste करें", correct: "सही।", answerIs: "सही जवाब है", copy: "Copy करें", copied: "Copy हो गया", tldr: "TL;DR", standard: "Standard", detailed: "विस्तार से", speed: "Scroll delay", slower: "धीरे", faster: "तेज़", chatTab: "Chat", text: "Text", contrast: "Contrast", language: "भाषा", failed: "बोधि से संपर्क नहीं हो पाया। फिर से कोशिश करें।",
+};
+export const strings = { en, hi };
+===== frontend/src/api.ts
+import type { EventType, ExplainResponse, GradeResult, QuestionPair } from "./types";
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+
+async function request(path: string, method: string, body?: object): Promise<Response> {
+  const res = await fetch((import.meta.env.VITE_API_URL ?? "http://localhost:8000") + path, {
+    method,
+    headers: body && { "Content-Type": "application/json" },
+    body: body && JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const detail = (await res.json().catch(() => null))?.detail;
+    throw new ApiError(res.status, typeof detail === "string" ? detail : "Something went wrong. Please try again.");
+  }
+  return res;
+}
+const post = async <T>(path: string, body: object): Promise<T> => (await request(path, "POST", body)).json();
+
+export const createPair = (session_id: string, passage: string) =>
+  post<QuestionPair>("/api/pair", { session_id, passage });
+export const gradeAnswer = (session_id: string, pair: QuestionPair, language: "en" | "hi", answer: string) =>
+  post<GradeResult>("/api/grade", { session_id, pair, language, answer });
+export const explain = (session_id: string, passage: string, pair: QuestionPair, en_correct: boolean, hi_correct: boolean | null) =>
+  post<ExplainResponse>("/api/explain", { session_id, passage, pair, en_correct, hi_correct });
+export const sendEvent = async (e: { sessionId: string; firstName: string; type: EventType; payload: object }) => {
+  await request("/api/events", "POST", { session_id: e.sessionId, first_name: e.firstName, type: e.type, payload: e.payload });
+};
+export const deleteMyData = async (sessionId: string) => {
+  await request("/api/events/" + encodeURIComponent(sessionId), "DELETE");
+};
+export type Action = "summarise" | "notes" | "explain" | "quiz";
+export type StudyLang = "en" | "hi" | "hinglish";
+export type Length = "tldr" | "standard" | "detailed";
+export type Study = { text: string; questions: { question: string; options: string[]; answer: number }[] };
+export const study = (session_id: string, text: string, action: Action, language: StudyLang, length: Length = "standard") =>
+  post<Study>("/api/study", { session_id, text, action, language, length });
+export type Style = "hinglish" | "en" | "hi";
+export type TutorAction = "meaning" | "example" | "why" | "word" | "ask" | "express";
+export type Tutor = {
+  text?: string; tip?: string; terms?: string[]; unsure?: boolean; source?: "passage" | "additional";
+  meaning_here?: string; everyday_meaning?: string; confused_with?: string; exam_use?: string; formal_hi?: string | null;
+  status?: "needs_more" | "needs_correction" | "ok"; starter?: string; missing_points?: string[]; incorrect_points?: string[]; rewrite?: string;
+};
+export const tutor = (body: { session_id: string; passage: string; sentence: string; style: Style; action: TutorAction; input?: string; history?: string[] }) =>
+  post<Tutor>("/api/tutor", body);
+===== frontend/src/index.css
+:root { --bg:#060403; --surface:#17100b; --text:#fbf6f2; --muted:#c4ae9f; --line:#46301f; --primary:#f47216; --on-primary:#140800; --ok:#86efac; --warn:#fcd34d; --err:#fca5a5; --bw:1px; --glow:#4a1f04; --fade:#1d0e04; --side:#0b0705cc; color-scheme:dark; }
+:root[data-theme="light"] { --bg:#fffaf5; --surface:#fff; --text:#1f140c; --muted:#6b5446; --line:#e3cdbd; --primary:#b84f00; --on-primary:#fff; --ok:#166534; --warn:#854d0e; --err:#b91c1c; --glow:#ffe2c7; --fade:#fdeede; --side:#fdf1e7; color-scheme:light; }
+* { box-sizing:border-box; }
+html { font-size:calc(16px * var(--text-scale, 1)); background:var(--bg); }
+body { margin:0; height:100dvh; color:var(--text); font-family:"Poppins",sans-serif; line-height:1.65; overflow-wrap:anywhere; background:radial-gradient(ellipse 36rem 30rem at 50% 0,var(--glow) 0,transparent 70%),linear-gradient(transparent 55%,var(--fade)) var(--bg); }
+::selection { background:var(--primary); color:var(--on-primary); }
+.shell { display:grid; grid-template-columns:15rem minmax(0,1fr); height:100dvh; }
+aside { display:flex; flex-direction:column; gap:.6rem; padding:1.25rem 1rem; border-right:var(--bw) solid var(--line); background:var(--side); overflow-y:auto; }
+.side-end { margin-top:auto; display:flex; flex-direction:column; gap:.5rem; }
+.brand { font-weight:600; font-size:1.35rem; margin-bottom:.75rem; }
+main { display:flex; flex-direction:column; min-height:0; }
+header { display:flex; align-items:center; gap:.5rem; padding:.75rem 1.25rem; }
+.title { flex:1; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-weight:500; }
+select { font:inherit; min-height:44px; padding:0 2.6rem 0 1.1rem; appearance:none; color:var(--text); background:var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23c4ae9f' stroke-width='2'/%3E%3C/svg%3E") no-repeat right 1.1rem center; border:var(--bw) solid var(--line); border-radius:999px; }
+.scroll { flex:1; overflow-y:auto; }
+.column, .composer { width:min(48rem, 100% - 2rem); margin:0 auto; }
+.column { display:flex; flex-direction:column; gap:1.25rem; padding:1rem 0 2rem; }
+main.empty { justify-content:center; }
+main.empty header { margin-bottom:auto; }
+main.empty .scroll { flex:0 1 auto; overflow:visible; }
+main.empty .dock { margin-bottom:auto; }
+.welcome { text-align:center; }
+.orb { width:8rem; height:8rem; margin:0 auto 1rem; border-radius:50%; background:url(/tree.svg) center/84% no-repeat, radial-gradient(circle at 32% 26%,#ffd9a8 0,#ff8c1f 30%,#d35400 68%,#7a2e00); box-shadow:0 0 3rem #e8650a77; }
+h1 { font-size:1.9rem; font-weight:500; margin:.25rem 0; }
+h2 { font-size:1.2rem; font-weight:600; margin:0; }
+h2.understood { color:var(--ok); } h2.language_gap, h2.concept_gap { color:var(--primary); }
+p, dl, dd { margin:0; }
+.me { align-self:flex-end; max-width:80%; white-space:pre-wrap; background:var(--surface); border:var(--bw) solid var(--line); border-radius:1.25rem; padding:.75rem 1.1rem; }
+.bot { display:flex; flex-direction:column; gap:.75rem; }
+.bot.question { font-size:1.2rem; }
+.pre { white-space:pre-wrap; }
+.hint, dt { color:var(--muted); font-size:.85rem; }
+dl { display:grid; grid-template-columns:10rem 1fr; gap:.25rem .75rem; border-top:var(--bw) solid var(--line); padding-top:.75rem; }
+blockquote { margin:0; background:var(--surface); border:var(--bw) solid var(--line); border-radius:1rem; padding:.75rem 1rem; }
+.unsure { border:2px solid var(--warn); color:var(--warn); border-radius:1rem; padding:.6rem 1rem; }
+.chips { display:flex; flex-wrap:wrap; gap:.5rem; }
+.dock { position:relative; width:min(48rem, 100% - 2rem); margin:0 auto 1rem; }
+.dock .composer { width:100%; margin:0; }
+.composer { display:flex; align-items:flex-end; gap:.35rem; padding:.5rem; background:var(--surface); border:var(--bw) solid var(--line); border-radius:2rem; box-shadow:0 .5rem 2rem #0008; }
+.composer:focus-within { border-color:var(--primary); }
+.composer.done { margin-bottom:1rem; justify-content:center; background:none; border:0; box-shadow:none; }
+.composer textarea { flex:1; min-width:0; min-height:44px; max-height:30vh; field-sizing:content; resize:none; font:inherit; line-height:1.5; color:inherit; background:none; border:0; outline:none; padding:.6rem .5rem; }
+.menu { position:absolute; bottom:calc(100% + .5rem); left:0; width:100%; max-width:30rem; padding:.4rem; background:var(--surface); border:var(--bw) solid var(--line); border-radius:1.25rem; z-index:1; }
+.menu button { display:flex; flex-wrap:wrap; align-items:center; gap:.25rem .75rem; width:100%; text-align:left; border:0; border-radius:.75rem; background:none; }
+.menu button:hover { background:var(--line); }
+.menu b { font-weight:500; } .menu span { color:var(--muted); font-size:.85rem; }
+.note { text-align:center; margin-top:.4rem; }
+button { font:inherit; min-height:44px; padding:.4rem 1rem; border:var(--bw) solid var(--line); border-radius:999px; background:var(--surface); color:var(--text); cursor:pointer; }
+button:hover:not(:disabled) { border-color:var(--primary); }
+button:disabled { opacity:.45; cursor:default; }
+button.primary, button[aria-pressed="true"] { background:var(--primary); border-color:var(--primary); color:var(--on-primary); font-weight:600; }
+button.send, button.tool { flex:none; width:44px; height:44px; padding:0; display:grid; place-items:center; }
+button.tool { border:0; background:none; }
+header button.tool[aria-pressed="true"] { background:none; color:var(--text); }
+button.danger { border-color:var(--err); color:var(--err); }
+.error { color:var(--err); }
+:focus-visible { outline:3px solid var(--primary); outline-offset:2px; }
+.overlay { position:fixed; inset:0; display:grid; place-items:center; padding:1rem; background:#000a; backdrop-filter:blur(3px); }
+.modal { display:flex; flex-direction:column; gap:1rem; width:min(32rem,100%); min-height:28rem; justify-content:center; max-height:100%; overflow-y:auto; padding:1.5rem; background:var(--surface); border:var(--bw) solid var(--line); border-radius:1.5rem; }
+.modal-head { display:flex; justify-content:space-between; align-items:center; gap:.75rem; }
+.modal label { display:flex; gap:.75rem; }
+.modal .field { flex-direction:column; gap:.4rem; }
+.modal .field input { width:100%; height:auto; font:inherit; color:inherit; background:var(--bg); border:var(--bw) solid var(--line); border-radius:999px; padding:.7rem 1.1rem; outline:none; }
+.modal .field input:focus { border-color:var(--primary); }
+.modal input { width:1.3rem; height:1.3rem; flex:none; accent-color:var(--primary); }
+@media (max-width:46rem) {
+  .shell { grid-template-columns:1fr; grid-template-rows:auto minmax(0,1fr); }
+  aside, .side-end { flex-direction:row; flex-wrap:wrap; align-items:center; margin:0; }
+  aside { padding:.5rem; border:0; }
+  .brand { margin:0; }
+  aside button { font-size:.8rem; }
+  dl { grid-template-columns:7rem 1fr; }
+}
+.more { display:block; min-height:44px; padding:0; border:0; background:none; }
+.composer textarea { scrollbar-width:thin; scrollbar-color:#8a7a70 transparent; }
+.composer { position:relative; }
+.tool.grow { position:absolute; top:.25rem; right:.4rem; }
+.composer:has(.grow) textarea { margin-top:2rem; }
+.dock.big { position:fixed; inset:1rem; width:auto; margin:0; z-index:2; display:flex; flex-direction:column; }
+.dock.big .composer { flex:1; min-height:0; }
+.dock.big textarea { align-self:stretch; max-height:none; }
+main.empty .menu { bottom:auto; top:calc(100% + .5rem); }
+.thinking { display:flex; align-items:center; gap:.75rem; color:var(--muted); }
+.thinking i { width:.9rem; height:.9rem; border-radius:50%; background:var(--primary); animation:pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { transform:scale(.6); opacity:.5; } }
+@media (prefers-reduced-motion:reduce) { .thinking i { animation:none; } }
+.composer.tall { flex-wrap:wrap; justify-content:flex-end; }
+.composer.tall textarea { order:-1; flex-basis:100%; padding:.5rem .75rem; }
+.composer.tall .tool:first-child { margin-right:auto; }
+.dock.big .composer.tall { align-content:space-between; }
+.dock.big .composer.tall textarea { height:calc(100% - 6rem); }
+.shell.closed { grid-template-columns:minmax(0,1fr); }
+.shell aside { display:flex; flex-direction:column; flex-wrap:nowrap; align-items:stretch; gap:.75rem; padding:.75rem; min-height:0; overflow:hidden; border-right:var(--bw) solid var(--line); }
+.side-top { display:flex; align-items:center; } .side-top .brand { flex:1; margin:0 .5rem; }
+.search { font:inherit; color:inherit; background:var(--surface); border:var(--bw) solid var(--line); border-radius:.75rem; padding:.5rem .75rem; }
+nav, .sub, .history { display:flex; flex-direction:column; }
+.sub { padding-left:2rem; }
+.stepper { display:flex; align-items:center; gap:.25rem; } .stepper span { flex:1; text-align:center; font-size:.95rem; }
+.stepper button { width:44px; justify-content:center; }
+.shell aside button { display:flex; align-items:center; gap:.75rem; text-align:left; font-size:.95rem; border:var(--bw) solid transparent; border-radius:.75rem; background:none; padding:.35rem .5rem; }
+.shell aside button:hover:not(:disabled):not([aria-pressed="true"]), .shell aside .chat.on { background:var(--surface); }
+.shell aside button[aria-pressed="true"] { background:var(--primary); color:var(--on-primary); }
+.history { flex:1; min-height:0; overflow-y:auto; scrollbar-width:thin; }
+h3 { font-size:.85rem; font-weight:500; color:var(--muted); margin:.75rem .5rem .25rem; }
+.history .hint { margin:0 .5rem; }
+.chat { display:flex; flex-shrink:0; border-radius:.75rem; } .chat button:first-child { flex:1; min-width:0; }
+.shell aside .chat.on { border-left:0; }
+.user { display:flex; align-items:center; gap:.75rem; border-top:var(--bw) solid var(--line); padding-top:.75rem; }
+.user i { width:2.25rem; height:2.25rem; border-radius:50%; display:grid; place-items:center; font-style:normal; font-size:.8rem; font-weight:600; background:var(--primary); color:var(--on-primary); }
+.user small { display:block; color:var(--muted); }
+@media (max-width:46rem) {
+  .shell { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr); }
+  .shell aside { position:fixed; inset:0 auto 0 0; width:min(18rem,85vw); z-index:3; background:var(--bg); }
+}
+/* OpenDyslexic has no Devanagari, so Hindi falls back to Poppins */
+:root[data-font="dyslexic"] :is(body, button, input, textarea, select) { font-family:"OpenDyslexic","Poppins",sans-serif; }
+:root[data-font="dyslexic"] body { line-height:1.8; word-spacing:.16em; }
+.sheet { width:min(48rem,100% - 2rem); max-height:calc(100dvh - 2rem); padding:1.25rem; color:var(--text); background:var(--surface); border:var(--bw) solid var(--line); border-radius:1.25rem; }
+.sheet[open] { display:flex; flex-direction:column; gap:.75rem; }
+.sheet::backdrop { background:#000a; }
+.sheet textarea { min-height:50dvh; font:inherit; color:inherit; background:var(--bg); border:var(--bw) solid var(--line); border-radius:.75rem; padding:.75rem; resize:vertical; }
+.toolbar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.5rem; border:var(--bw) solid var(--line); border-radius:1rem; padding:.5rem; }
+.toolbar span { display:flex; align-items:center; gap:.5rem; }
+.stats { display:flex; gap:2rem; border:0; padding:0 .5rem; grid-template-columns:none; } .stats dd { font-weight:600; }
+.page { flex:1; min-height:12rem; overflow-y:auto; white-space:pre-wrap; padding:1.25rem; border-radius:.75rem; background:#fbf0e0; color:#24180f; }
+.page.dys { font-family:"OpenDyslexic",sans-serif; word-spacing:.16em; }
+.sheet { overflow-y:auto; }
+.sheet textarea.input { min-height:7rem; flex-shrink:0; }
+.sheet .page { flex:none; max-height:45dvh; }
+header { flex-wrap:wrap; justify-content:flex-end; }
+.sheet textarea, .page { text-align:justify; }
+.chatview { display:contents; }
+.chatview[hidden], .scroll[hidden] { display:none; }
+.tabs { display:flex; flex-direction:row; gap:.25rem; padding:0 1.25rem; border-bottom:var(--bw) solid var(--line); overflow-x:auto; flex-shrink:0; }
+.tabs button { border:0; border-radius:0; background:none; white-space:nowrap; border-bottom:3px solid transparent; }
+.tabs button[aria-current="page"] { border-bottom-color:var(--primary); font-weight:600; }
+.scroll .sheet { margin:1rem auto; width:min(48rem,100% - 2rem); display:flex; flex-direction:column; gap:.75rem; max-height:none; }
+.copy { align-self:flex-start; display:flex; align-items:center; gap:.4rem; flex-shrink:0; }
+.scroll .sheet { width:100%; margin:0; padding:1rem 1.5rem; background:none; border:0; border-radius:0; }
+.stepper button { border:0; background:none; font-size:1.25rem; }
+.scroll .sheet textarea, .scroll .sheet textarea.input { field-sizing:content; height:auto; max-height:none; overflow:hidden; resize:none; flex-shrink:0; }
+.scroll .sheet .page { max-height:none; overflow:visible; flex:none; }
+.scroll .sheet .toolbar { position:sticky; top:0; z-index:1; background:var(--bg); }
+.scroll .sheet { overflow:visible; }
+header select, header .dysmode, header .dysmode[aria-pressed="true"] { border:0; background-color:transparent; color:var(--text); }
+header .dysmode[aria-pressed="true"] { color:var(--primary); font-weight:600; text-decoration:underline; text-underline-offset:.35em; }
+header select option { background:var(--surface); }
+===== backend/data/glossary.json
+[
+  {
+    "term_en": "force",
+    "everyday_hi": "",
+    "formal_hi": "",
+    "example_en": "A force can change the motion of a body.",
+    "status": "draft"
+  },
+  {
+    "term_en": "mass",
+    "everyday_hi": "",
+    "formal_hi": "",
+    "example_en": "Mass measures how much a body resists acceleration.",
+    "status": "draft"
+  },
+  {
+    "term_en": "acceleration",
+    "everyday_hi": "",
+    "formal_hi": "",
+    "example_en": "Acceleration is the rate of change of velocity.",
+    "status": "draft"
+  },
+  {
+    "term_en": "velocity",
+    "everyday_hi": "",
+    "formal_hi": "",
+    "example_en": "Velocity has both magnitude and direction.",
+    "status": "draft"
+  },
+  {
+    "term_en": "inertia",
+    "everyday_hi": "",
+    "formal_hi": "",
+    "example_en": "Inertia keeps a moving body in motion.",
+    "status": "draft"
+  },
+  {
+    "term_en": "momentum",
+    "everyday_hi": "",
+    "formal_hi": "",
+    "example_en": "Momentum is mass multiplied by velocity.",
+    "status": "draft"
+  },
+  {
+    "term_en": "friction",
+    "everyday_hi": "",
+    "formal_hi": "",
+    "example_en": "Friction opposes relative motion between surfaces.",
+    "status": "draft"
+  },
+  {
+    "term_en": "net force",
+    "everyday_hi": "",
+    "formal_hi": "",
+    "example_en": "A body at constant velocity has zero net force.",
+    "status": "draft"
+  },
+  {
+    "term_en": "equilibrium",
+    "everyday_hi": "",
+    "formal_hi": "",
+    "example_en": "A body in equilibrium has no acceleration.",
+    "status": "draft"
+  },
+  {
+    "term_en": "normal force",
+    "everyday_hi": "",
+    "formal_hi": "",
+    "example_en": "The normal force acts perpendicular to the surface.",
+    "status": "draft"
+  }
+]===== backend/app/glossary.py
+import json
+import re
+from typing import Literal
+
+from pydantic import BaseModel, TypeAdapter, model_validator
+
+
+class GlossaryEntry(BaseModel):
+    term_en: str
+    everyday_hi: str
+    formal_hi: str
+    example_en: str
+    status: Literal["draft", "approved"]
+
+    @model_validator(mode="after")
+    def approved_needs_hindi(self):
+        if self.status == "approved" and not (self.everyday_hi.strip() and self.formal_hi.strip()):
+            raise ValueError(f"approved entry '{self.term_en}' is missing Hindi")
+        return self
+
+
+def load_glossary(path: str) -> list[GlossaryEntry]:
+    with open(path, encoding="utf-8") as f:
+        # pydantic's ValidationError and JSONDecodeError are both ValueError
+        return TypeAdapter(list[GlossaryEntry]).validate_python(json.load(f))
+
+
+def approved(entries: list[GlossaryEntry]) -> list[GlossaryEntry]:
+    return [e for e in entries if e.status == "approved"]
+
+
+def missing_terms(text: str, terms_en: list[str]) -> list[str]:
+    def found(term: str) -> bool:
+        # whole words, so "void" is not satisfied by "voidable"; plurals and hyphen/space differences are fine
+        words = r"[\s-]*".join(map(re.escape, re.split(r"[\s-]+", term.strip())))
+        return re.search(rf"(?<![A-Za-z]){words}(?:s|es)?(?![A-Za-z])", text, re.IGNORECASE) is not None
+
+    return [t for t in terms_en if not found(t)]
+===== backend/app/models.py
+from typing import Annotated
+
+from pydantic import BaseModel, StringConstraints
+
+MAX_PASSAGE_CHARS = 4000
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+
+
+class QuestionPair(BaseModel):
+    question_en: Text
+    question_hi: Text
+    answer_key: Text
+    key_terms_en: list[Text]
+    source_line: Text
+===== backend/app/explain.py
+from pydantic import BaseModel, StrictBool, ValidationError
+
+from app.diagnosis import Verdict
+from app.glossary import GlossaryEntry, approved, missing_terms
+from app.llm import LLMClient, LLMOutputError
+from app.models import QuestionPair, Text
+from app.pairs import validate_pair
+from app.prompts import explain_prompt, verify_prompt
+
+
+class TermEntry(BaseModel):
+    term_en: Text
+    everyday_hi: Text
+    formal_hi: Text
+
+
+class Explanation(BaseModel):
+    text_hinglish: str
+    term_ladder: list[TermEntry]
+    source_line: str
+    needs_review: bool
+
+
+class VerifyResult(BaseModel):
+    ok: StrictBool
+    issues: list[str] = []
+
+
+class _Draft(BaseModel):
+    text_hinglish: Text
+    term_ladder: list[TermEntry] = []
+    unsure: bool = False
+
+
+def verify_hindi(llm: LLMClient, source_en: str, hindi: str) -> VerifyResult:
+    try:
+        return VerifyResult.model_validate(llm.generate_json(*verify_prompt(source_en, hindi)).data)
+    except (LLMOutputError, ValidationError):
+        return VerifyResult(ok=False, issues=["could not verify"])
+
+
+def build_explanation(llm: LLMClient, passage: str, pair: QuestionPair, verdict: Verdict,
+                      glossary: list[GlossaryEntry]) -> Explanation:
+    system, user = explain_prompt(passage, pair, verdict, glossary)
+    wanted = {t.lower() for t in pair.key_terms_en}
+    teacher = {e.term_en.lower(): e for e in approved(glossary)}
+    result = None
+    for _ in range(2):
+        try:
+            draft = _Draft.model_validate(llm.generate_json(system, user).data)
+        except (LLMOutputError, ValidationError):
+            continue
+        ladder = []
+        if verdict == "language_gap":
+            for t in draft.term_ladder:
+                if t.term_en.lower() not in wanted:
+                    continue
+                if e := teacher.get(t.term_en.lower()):  # teacher's Hindi wins over the model's
+                    t = TermEntry(term_en=t.term_en, everyday_hi=e.everyday_hi, formal_hi=e.formal_hi)
+                ladder.append(t)
+        hindi = "\n".join([draft.text_hinglish, *(f"{t.term_en}: {t.everyday_hi} ({t.formal_hi})" for t in ladder)])
+        ok = (
+            verify_hindi(llm, passage, hindi).ok
+            and not draft.unsure
+            and not missing_terms(draft.text_hinglish, pair.key_terms_en)
+            and (bool(ladder) or verdict != "language_gap")
+            # the pair comes back from the browser, so check its source line again
+            and not validate_pair(pair, passage)
+        )
+        result = Explanation(text_hinglish=draft.text_hinglish, term_ladder=ladder,
+                             source_line=pair.source_line, needs_review=not ok)
+        if ok:
+            break
+    if result is None:
+        raise LLMOutputError("no usable explanation")
+    return result
+===== backend/app/tutor.py
+"""Sentence-by-sentence help: explain, word meaning, doubts, and exam writing."""
+import re
+from typing import Literal
+
+from pydantic import BaseModel, Field, StrictBool, ValidationError
+
+from app.glossary import GlossaryEntry, approved, missing_terms
+from app.llm import LLMClient, LLMOutputError
+from app.pairs import DEVANAGARI
+from app.prompts import DATA_RULE, _json, _terms
+
+Style = Literal["hinglish", "en", "hi"]
+STYLES = {"hinglish": "Hinglish in Roman script, never Devanagari", "en": "simple English",
+          "hi": "simple Hindi in Devanagari"}
+MODES = {"meaning": "Explain what the sentence means.",
+         "example": "Give one real-world example that shows the idea in the sentence.",
+         "why": "Explain why what the sentence says happens."}
+NO_ATTEMPT = {"", "idk", "i dont know", "dont know", "pata nahi", "nahi pata"}
+STARTERS = {"hinglish": "Aise shuru karo:", "en": "Start like this:", "hi": "ऐसे शुरू करें:"}
+
+
+class Help(BaseModel):
+    text: str = Field(min_length=1)
+    tip: str = ""
+    terms: list[str] = []
+    unsure: StrictBool = False
+
+
+class Word(BaseModel):
+    meaning_here: str = Field(min_length=1)
+    everyday_meaning: str = ""
+    confused_with: str = ""
+    exam_use: str = ""
+    formal_hi: str | None = None
+
+
+class Answer(BaseModel):
+    text: str = Field(min_length=1)
+    source: Literal["passage", "additional"]
+    unsure: StrictBool = False
+
+
+class Feedback(BaseModel):
+    status: Literal["needs_more", "needs_correction", "ok"]
+    starter: str = ""
+    missing_points: list[str] = []
+    incorrect_points: list[str] = []
+    rewrite: str = ""
+
+
+class _Rewrite(BaseModel):
+    rewrite: str = Field(min_length=1)
+
+
+def _call(llm: LLMClient, model: type[BaseModel], system: str, user: str):
+    try:
+        return model.model_validate(llm.generate_json(system + DATA_RULE, user).data)
+    except ValidationError as e:
+        raise LLMOutputError("bad tutor output") from e
+
+
+def _say(style: Style) -> str:
+    return (f" Write in {STYLES[style]}. Keep English technical terms in English. "
+            "College level, at most 80 words. Never call the student weak or bad.")
+
+
+def explain_sentence(llm: LLMClient, passage: str, sentence: str, mode: str, style: Style,
+                     glossary: list[GlossaryEntry]) -> Help:
+    system = (MODES[mode] + _say(style) + " Keys: text, tip (one common mix-up, or empty), "
+              "terms (technical terms copied from the sentence), unsure.")
+    user = _json(passage=passage, sentence=sentence, glossary=_terms(glossary))
+    for _ in range(2):
+        out = _call(llm, Help, system, user)
+        out.terms = [t for t in out.terms if t.strip() and not missing_terms(sentence, [t])]
+        wrong_script = style != "en" and bool(DEVANAGARI.search(out.text)) != (style == "hi")
+        if not wrong_script and not missing_terms(out.text, out.terms):
+            return out
+    out.unsure = True
+    return out
+
+
+def explain_word(llm: LLMClient, sentence: str, term: str, style: Style,
+                 glossary: list[GlossaryEntry]) -> Word:
+    system = ("Explain the term as it is used in this sentence." + _say(style) +
+              " exam_use is one English sentence using the term. "
+              "Keys: meaning_here, everyday_meaning, confused_with, exam_use.")
+    out = _call(llm, Word, system, _json(sentence=sentence, term=term))
+    # formal Hindi only ever comes from the teacher
+    out.formal_hi = next((e.formal_hi for e in approved(glossary) if e.term_en.lower() == term.lower()), None)
+    return out
+
+
+def answer_doubt(llm: LLMClient, passage: str, sentence: str, question: str, style: Style,
+                 history: list[str]) -> Answer:
+    system = ("Answer the student's doubt." + _say(style) + ' source is "passage" if the passage supports the '
+              'answer, otherwise "additional". unsure means you doubt the answer. Keys: text, source, unsure.')
+    return _call(llm, Answer, system, _json(passage=passage, sentence=sentence, question=question,
+                                            earlier=history[-6:]))
+
+
+def express(llm: LLMClient, passage: str, sentence: str, attempt: str, style: Style) -> Feedback:
+    if re.sub(r"[^a-z ]", "", attempt.lower()).strip() in NO_ATTEMPT and not DEVANAGARI.search(attempt):
+        words = " ".join(sentence.split()[:3])
+        return Feedback(status="needs_more", starter=f"{STARTERS[style]} {words}…")
+    system = ("Check the student's attempt to state the idea of the sentence. It may be Hindi, Hinglish or "
+              "English, and short answers or formulas can be right." + _say(style) +
+              ' status: "needs_more" if there is no idea yet, "needs_correction" if something is wrong, else "ok". '
+              "Keys: status, starter (only for needs_more), missing_points, incorrect_points.")
+    out = _call(llm, Feedback, system, _json(passage=passage, sentence=sentence, attempt=attempt))
+    out.rewrite = ""
+    if out.status == "ok":
+        # this call never sees the textbook, so it cannot add facts from it
+        out.rewrite = _call(llm, _Rewrite,
+                            "Rewrite the attempt in formal exam English. Add no idea, fact or example that is "
+                            "not already in it. Keys: rewrite.", _json(attempt=attempt)).rewrite
+    return out
+===== backend/app/main.py
+import csv
+import io
+import json
+import logging
+import secrets
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from google.genai import errors
+from pydantic import BaseModel, Field, ValidationError
+
+from app.config import Settings
+from app.diagnosis import Verdict, classify
+from app.events import Event, EventStore, MemoryEventStore, SessionId, SupabaseEventStore, strip_unconsented
+from app.explain import Explanation, build_explanation
+from app.glossary import load_glossary
+from app.grading import EmptyAnswerError, GradeResult, grade_answer
+from app.llm import GeminiClient, LLMClient, LLMOutputError, LLMResult, TransientLLMError
+from app.metrics import compute_metrics
+from app.models import MAX_PASSAGE_CHARS, QuestionPair
+from app.prompts import study_prompt
+from app.pairs import PassageTooLongError, generate_pair
+from app.tutor import Answer, Feedback, Help, Style, Word, answer_doubt, explain_sentence, explain_word, express
+
+log = logging.getLogger("bodhi")
+settings = Settings.from_env()
+GLOSSARY = load_glossary(str(Path(__file__).parent.parent / "data" / "glossary.json"))
+
+app = FastAPI(title="Bodhi")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[settings.allowed_origin],
+    allow_methods=["GET", "POST", "DELETE"],
+    allow_headers=["Content-Type", "X-Admin-Token"],
+)
+
+
+@lru_cache
+def get_llm() -> LLMClient:
+    if not (settings.gemini_api_key and settings.gemini_model):
+        raise HTTPException(503, "The model is not configured.")
+    return GeminiClient(settings.gemini_api_key, settings.gemini_model)
+
+
+@lru_cache
+def get_event_store() -> EventStore:
+    if settings.supabase_url and settings.supabase_key:
+        return SupabaseEventStore(settings.supabase_url, settings.supabase_key)
+    log.warning("Supabase is not configured: events are kept in memory and lost on restart")
+    return MemoryEventStore()
+
+
+def _fail(status: int, message: str):
+    def handler(request, exc):
+        log.error("%s: %s", type(exc).__name__, exc)
+        return JSONResponse({"detail": message}, status_code=status)
+    return handler
+
+
+RETRY = "Something went wrong on our side. Please try again."
+for exc in (LLMOutputError, TransientLLMError, errors.APIError):
+    app.add_exception_handler(exc, _fail(502, RETRY))
+app.add_exception_handler(PassageTooLongError,
+                          _fail(413, f"Please paste at most {MAX_PASSAGE_CHARS} characters."))
+app.add_exception_handler(EmptyAnswerError, _fail(422, "Please write an answer first."))
+
+
+class Metered:
+    """Counts tokens across the model calls made by one request."""
+
+    def __init__(self, llm: LLMClient):
+        self.llm, self.calls, self.input_tokens, self.output_tokens = llm, 0, 0, 0
+
+    def generate_json(self, system: str, user: str) -> LLMResult:
+        r = self.llm.generate_json(system, user)
+        self.calls += 1
+        self.input_tokens += r.input_tokens
+        self.output_tokens += r.output_tokens
+        return r
+
+
+def _metered(endpoint: str, session_id: str, llm: LLMClient, store: EventStore, fn):
+    meter = Metered(llm)
+    try:
+        return fn(meter)
+    finally:
+        if meter.calls:
+            try:
+                store.add(Event(session_id=session_id, type="llm_usage", payload={
+                    "endpoint": endpoint,
+                    "input_tokens": meter.input_tokens,
+                    "output_tokens": meter.output_tokens,
+                }))
+            except Exception:  # cost logging must never break a student's request
+                log.exception("could not record llm usage")
+
+
+class PairRequest(BaseModel):
+    session_id: SessionId
+    passage: str
+
+
+class GradeRequest(BaseModel):
+    session_id: SessionId
+    pair: QuestionPair
+    language: Literal["en", "hi"]
+    answer: str
+
+
+class ExplainRequest(BaseModel):
+    session_id: SessionId
+    passage: str
+    pair: QuestionPair
+    en_correct: bool
+    hi_correct: bool | None = None
+
+
+class ExplainResponse(BaseModel):
+    verdict: Verdict
+    explanation: Explanation | None
+
+
+class StudyRequest(BaseModel):
+    session_id: SessionId
+    text: str
+    action: Literal["summarise", "notes", "explain", "quiz"]
+    language: Literal["en", "hi", "hinglish"]
+    length: Literal["tldr", "standard", "detailed"] = "standard"
+
+
+class QuizQuestion(BaseModel):
+    question: str
+    options: list[str] = Field(min_length=2)
+    answer: int = Field(ge=0)
+
+
+class StudyResponse(BaseModel):
+    text: str = ""
+    questions: list[QuizQuestion] = []
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+@app.post("/api/pair")
+def pair_endpoint(body: PairRequest, llm: LLMClient = Depends(get_llm),
+                  store: EventStore = Depends(get_event_store)) -> QuestionPair:
+    return _metered("pair", body.session_id, llm, store,
+                    lambda m: generate_pair(m, body.passage, GLOSSARY))
+
+
+@app.post("/api/grade")
+def grade_endpoint(body: GradeRequest, llm: LLMClient = Depends(get_llm),
+                   store: EventStore = Depends(get_event_store)) -> GradeResult:
+    if len(body.answer) > MAX_PASSAGE_CHARS:
+        raise HTTPException(413, "Please write a shorter answer.")
+    return _metered("grade", body.session_id, llm, store,
+                    lambda m: grade_answer(m, body.pair, body.language, body.answer))
+
+
+@app.post("/api/explain")
+def explain_endpoint(body: ExplainRequest, llm: LLMClient = Depends(get_llm),
+                     store: EventStore = Depends(get_event_store)) -> ExplainResponse:
+    if len(body.passage) > MAX_PASSAGE_CHARS:
+        raise PassageTooLongError()
+    try:
+        verdict = classify(body.en_correct, body.hi_correct)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    if verdict == "understood":
+        return ExplainResponse(verdict=verdict, explanation=None)
+    explanation = _metered("explain", body.session_id, llm, store,
+                           lambda m: build_explanation(m, body.passage, body.pair, verdict, GLOSSARY))
+    return ExplainResponse(verdict=verdict, explanation=explanation)
+
+
+@app.post("/api/study")
+def study_endpoint(body: StudyRequest, llm: LLMClient = Depends(get_llm),
+                   store: EventStore = Depends(get_event_store)) -> StudyResponse:
+    if len(body.text) > MAX_PASSAGE_CHARS:
+        raise PassageTooLongError()
+    if not body.text.strip():
+        raise HTTPException(422, "Please add some text first.")
+    data = _metered("study", body.session_id, llm, store,
+                    lambda m: m.generate_json(*study_prompt(body.text, body.action, body.language, body.length))).data
+    try:
+        out = StudyResponse.model_validate(data)
+    except ValidationError as e:
+        raise LLMOutputError("bad study output") from e
+    ok = (out.questions and all(q.answer < len(q.options) for q in out.questions)
+          if body.action == "quiz" else out.text.strip())
+    if not ok:
+        raise LLMOutputError("empty or invalid study output")
+    return out
+
+
+class TutorRequest(BaseModel):
+    session_id: SessionId
+    passage: str = Field(max_length=MAX_PASSAGE_CHARS)
+    sentence: str = Field(min_length=1, max_length=MAX_PASSAGE_CHARS)
+    style: Style = "hinglish"
+    action: Literal["meaning", "example", "why", "word", "ask", "express"]
+    input: str = Field("", max_length=1000)  # the term, doubt or attempt
+    history: list[str] = Field([], max_length=6)
+
+
+@app.post("/api/tutor")
+def tutor_endpoint(body: TutorRequest, llm: LLMClient = Depends(get_llm),
+                   store: EventStore = Depends(get_event_store)) -> Help | Word | Answer | Feedback:
+    b = body
+    if b.action in ("word", "ask") and not b.input.strip():
+        raise HTTPException(422, "Please write something first.")
+    run = {
+        "word": lambda m: explain_word(m, b.sentence, b.input, b.style, GLOSSARY),
+        "ask": lambda m: answer_doubt(m, b.passage, b.sentence, b.input, b.style, b.history),
+        "express": lambda m: express(m, b.passage, b.sentence, b.input, b.style),
+    }.get(b.action, lambda m: explain_sentence(m, b.passage, b.sentence, b.action, b.style, GLOSSARY))
+    return _metered("tutor", b.session_id, llm, store, run)
+
+
+def require_admin(x_admin_token: str = Header("")):
+    if not settings.admin_token or not secrets.compare_digest(
+            x_admin_token.encode(), settings.admin_token.encode()):
+        raise HTTPException(401, "Admin token required.")
+
+
+@app.post("/api/events", status_code=204)
+def add_event(event: Event, store: EventStore = Depends(get_event_store)):
+    if event.type == "llm_usage" or len(json.dumps(event.payload)) > 10_000:
+        raise HTTPException(422, "Event not accepted.")
+    store.add(strip_unconsented(event, store))
+    return Response(status_code=204)
+
+
+@app.get("/api/metrics", dependencies=[Depends(require_admin)])
+def metrics(store: EventStore = Depends(get_event_store)):
+    return compute_metrics(store.list())
+
+
+def _cell(value: str) -> str:
+    # stop spreadsheet apps from running student text as a formula
+    return "'" + value if value.startswith(("=", "+", "-", "@", "\t", "\r")) else value
+
+
+@app.get("/api/events.csv", dependencies=[Depends(require_admin)])
+def events_csv(store: EventStore = Depends(get_event_store)):
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["session_id", "first_name", "type", "payload", "created_at"])
+    for e in store.list():
+        writer.writerow([_cell(e.session_id), _cell(e.first_name), e.type,
+                         json.dumps(e.payload, ensure_ascii=False), e.created_at.isoformat()])
+    return Response(out.getvalue(), media_type="text/csv; charset=utf-8")
+
+
+@app.delete("/api/events/{session_id}")
+def delete_events(session_id: str, store: EventStore = Depends(get_event_store)):
+    return {"deleted": store.delete_session(session_id)}
