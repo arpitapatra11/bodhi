@@ -13,7 +13,7 @@ class FakeLLM:
         self.responses = list(responses)
         self.calls = []
 
-    def generate_json(self, system: str, user: str, *file) -> LLMResult:
+    def generate_json(self, system: str, user: str) -> LLMResult:
         self.calls.append(SimpleNamespace(system=system, user=user))
         return LLMResult(self.responses.pop(0), 0, 0)
 

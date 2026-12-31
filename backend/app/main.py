@@ -8,6 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
+from app.images import find_images
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -26,6 +27,7 @@ from app.metrics import compute_metrics
 from app.models import MAX_PASSAGE_CHARS, QuestionPair
 from app.prompts import study_prompt
 from app.pairs import PassageTooLongError, generate_pair
+from app.tutor import Answer, Feedback, Help, Style, Word, answer_doubt, explain_sentence, explain_word, express
 
 log = logging.getLogger("bodhi")
 settings = Settings.from_env()
@@ -205,6 +207,41 @@ def study_endpoint(body: StudyRequest, llm: LLMClient = Depends(get_llm),
     if not ok:
         raise LLMOutputError("empty or invalid study output")
     return out
+
+class ImageRequest(BaseModel):
+    session_id: SessionId
+    text: str = Field(min_length=1, max_length=MAX_PASSAGE_CHARS)
+
+
+@app.post("/api/images")
+def images_endpoint(body: ImageRequest, llm: LLMClient = Depends(get_llm),
+                    store: EventStore = Depends(get_event_store)):
+    return _metered("images", body.session_id, llm, store,
+                    lambda m: find_images(m, body.text))
+
+
+class TutorRequest(BaseModel):
+    session_id: SessionId
+    passage: str = Field(max_length=MAX_PASSAGE_CHARS)
+    sentence: str = Field(min_length=1, max_length=MAX_PASSAGE_CHARS)
+    style: Style = "hinglish"
+    action: Literal["meaning", "example", "why", "word", "ask", "express"]
+    input: str = Field("", max_length=1000)  # the term, doubt or attempt
+    history: list[str] = Field([], max_length=6)
+
+
+@app.post("/api/tutor")
+def tutor_endpoint(body: TutorRequest, llm: LLMClient = Depends(get_llm),
+                   store: EventStore = Depends(get_event_store)) -> Help | Word | Answer | Feedback:
+    b = body
+    if b.action in ("word", "ask") and not b.input.strip():
+        raise HTTPException(422, "Please write something first.")
+    run = {
+        "word": lambda m: explain_word(m, b.sentence, b.input, b.style, GLOSSARY),
+        "ask": lambda m: answer_doubt(m, b.passage, b.sentence, b.input, b.style, b.history),
+        "express": lambda m: express(m, b.passage, b.sentence, b.input, b.style),
+    }.get(b.action, lambda m: explain_sentence(m, b.passage, b.sentence, b.action, b.style, GLOSSARY))
+    return _metered("tutor", b.session_id, llm, store, run)
 
 
 @app.post("/api/extract")

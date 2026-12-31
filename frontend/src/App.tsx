@@ -1,3 +1,5 @@
+import Listen from "./Listen";
+import Pictures from "./Pictures";
 import { useEffect, useReducer, useRef, useState } from "react";
 import * as api from "./api";
 import { applySettings, loadSettings, saveSettings, type A11ySettings } from "./a11y";
@@ -6,6 +8,7 @@ import Notes from "./Notes";
 import CopyButton from "./CopyButton";
 import StudyPanel from "./StudyPanel";
 import Reader from "./Reader";
+import type { Reply } from "./Sentences";
 import { verdictCopy } from "./copy";
 import { strings, type Lang } from "./i18n";
 import { initialFlow, reduce, type Flow } from "./flow";
@@ -50,6 +53,7 @@ export default function App() {
   const [tool, setTool] = useState<Tab>("chat");
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [pick, setPick] = useState("");
+  const [reply, setReply] = useState<Reply | null>(null);
   const [noteText, setNoteText] = useState("");
   const [readText, setReadText] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
@@ -158,7 +162,8 @@ export default function App() {
       </>
     );
   };
-  const send = () => { if (!ready) return; if (!starting) submit(stage!, draft); else { setPick(draft.trim()); setFull(false); setDraft(""); setError(""); } };
+  const box = reply?.label ?? (starting ? t.passage : t.answer);
+  const send = () => { if (!ready) return; if (!starting) submit(stage!, draft); else if (reply) { const text = draft; reply.send(text).then((ok) => ok && setDraft((d) => (d === text ? "" : d))); } else { setPick(draft.trim()); setFull(false); setDraft(""); setError(""); } };
 
   // the chat stays mounted while hidden, so switching tabs loses nothing
   const openTab = (x: Tab) => { setTool(x); if (x !== "chat" && !tabs.includes(x)) setTabs([...tabs, x]); narrowClose(); };
@@ -261,7 +266,7 @@ export default function App() {
                     {pick.length > 300 && !full ? pick.slice(0, 300).trimEnd() + "…" : pick}
                     {pick.length > 300 && <button className="more" aria-expanded={full} onClick={() => setFull(!full)}>{full ? t.less + " ˄" : t.more + " ˅"}</button>}
                   </div>
-                  <StudyPanel key={pick} text={pick} session={session} t={t} onAsk={() => start(name.trim(), pick)} />
+                  <StudyPanel key={pick} text={pick} session={session} t={t} onReply={setReply} onAsk={() => start(name.trim(), pick)} />
                 </>
               ) : (
                 <>
@@ -281,6 +286,8 @@ export default function App() {
                         <>
                           {ex.needs_review && <p className="unsure" role="note">{t.unsure}</p>}
                           <p className="pre">{ex.text_hinglish}</p>
+                          <Listen text={ex.text_hinglish} t={t} />
+                          <Pictures key={flow.questionId} text={flow.passage} session={session} />
                           {ex.term_ladder.map((x) => (
                             <dl key={x.term_en}>
                               <dt>English</dt><dd><strong>{x.term_en}</strong></dd>
@@ -326,11 +333,11 @@ export default function App() {
               )}
               <div className={!pending && (big || draft.length > 200) ? "composer tall" : "composer"}>
                 <button className="tool" aria-label={t.add} aria-expanded={menu} onClick={() => setMenu(!menu)}>{icon("M12 5v14M5 12h14")}</button>
-                <textarea aria-label={starting ? t.passage : t.answer} placeholder={starting ? t.passage : t.answer} rows={1} value={pending ? "" : draft}
+                <textarea aria-label={box} placeholder={box} rows={1} value={pending ? "" : draft}
                   onChange={(e) => setDraft(e.target.value)} onFocus={() => setMenu(false)}
                   onPaste={(e) => {
                     const text = e.clipboardData.getData("text");
-                    if (!starting || !text.includes("\n")) return;
+                    if (!starting || reply || !text.includes("\n")) return;
                     e.preventDefault();
                     const { selectionStart: a, selectionEnd: b } = e.currentTarget;
                     setDraft(draft.slice(0, a) + reflow(text) + draft.slice(b));
