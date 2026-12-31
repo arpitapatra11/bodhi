@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import App from "./App";
 import { applySettings, loadSettings } from "./a11y";
 import { createPair } from "./api";
-import { reflow, sentences } from "./text";
+import { reflow } from "./text";
 import { FORBIDDEN_PHRASES, verdictCopy } from "./copy";
 import { initialFlow, reduce, type Flow, type FlowEvent } from "./flow";
 import type { Verdict } from "./types";
@@ -79,7 +79,7 @@ it("walks the language-gap path, logs events in order and deletes", async () => 
   fireEvent.click(screen.getByLabelText(/18 or older/));
   click("Continue");
   type(/Passage/, "p"); click("Send");
-  click("Check my understanding");
+  click("Ask me a question");
   await screen.findByText("Why?");
   type(/Your answer/, "no"); click("Check my answer");
   await screen.findByText("क्यों?");
@@ -118,46 +118,4 @@ it("opens notes in a tab and keeps the chat tab", () => {
   screen.getByRole("region", { name: "Make Notes" });
   fireEvent.click(screen.getByRole("button", { name: "Chat" }));
   screen.getByLabelText(/Passage/);
-});
-
-it("splits sentences without breaking abbreviations, hyphens or lists", () => {
-  expect(sentences("Use e.g. Water at 9.8 m/s. See Fig. 2 now.")).toEqual(["Use e.g. Water at 9.8 m/s.", "See Fig. 2 now."]);
-  expect(reflow("non-\nliving things:\n1. heat\n2. light")).toBe("non-living things:\n1. heat\n2. light");
-});
-
-it("explains a sentence, then takes an exam attempt from the composer", async () => {
-  const sent: any[] = [];
-  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
-    if (url.endsWith("/api/events")) return new Response(null, { status: 204 });
-    const body = JSON.parse(init.body as string);
-    sent.push(body);
-    return new Response(JSON.stringify(body.action === "express" ? { status: "ok", rewrite: "Exam line." } : { text: "Simple line.", terms: ["inertia"] }));
-  }));
-  render(<App />);
-  type(/First name/, "A"); click("Next");
-  fireEvent.click(screen.getByLabelText(/18 or older/)); click("Continue");
-  type(/Passage/, "Inertia is real. Force acts."); click("Send");
-  click("Explain");
-  click("Meaning");
-  await screen.findByText("Simple line.");
-  click("Write it for the exam");
-  type(/your own words/, "it stays"); click("Send");
-  await screen.findByText("Exam line.");
-  expect(sent.map((b) => [b.action, b.sentence, b.style])).toEqual([["meaning", "Inertia is real.", "hinglish"], ["express", "Inertia is real.", "hinglish"]]);
-});
-
-it("loads pictures from the Explain Visually button", async () => {
-  const urls: string[] = [];
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-    if (url.endsWith("/api/events")) return new Response(null, { status: 204 });
-    urls.push(url);
-    return new Response("[]");
-  }));
-  render(<App />);
-  type(/First name/, "A"); click("Next");
-  fireEvent.click(screen.getByLabelText(/18 or older/)); click("Continue");
-  type(/Passage/, "Cells divide."); click("Send");
-  click("Explain Visually");
-  await screen.findByText("No suitable pictures found.");
-  expect(urls.filter((u) => u.endsWith("/api/images")).length).toBe(1);
 });

@@ -1,27 +1,7 @@
 import type React from "react";
 // PDF copies break every line; rejoin lines, keep blank lines as paragraph breaks
 export const reflow = (s: string) =>
-  s.replace(/\r/g, "")
-    .replace(/\b(non|self|well|semi|anti|quasi)[\u2010-]\n/gi, "$1-") // real hyphens, not line-break ones
-    .replace(/[\u00ad\u2010-]\n(?=[a-z])/g, "")
-    .replace(/([^\n])\n(?!\n|\s*(?:\d+[.)]|[•*-])\s)/g, "$1 ") // list items keep their own lines
-    .replace(/ {2,}/g, " ");
-
-// shortcut: a short abbreviation list; the student can join any split it gets wrong
-const ABBREVIATION = /\b(e\.g|i\.e|et al|Fig|Eq|No|vs|Dr)\.\s*$|^\s*\d+\.\s*$/i;
-export function sentences(passage: string): string[] {
-  const seg = new Intl.Segmenter("en", { granularity: "sentence" });
-  const out: string[] = [];
-  for (const line of passage.split("\n")) {
-    let carry = "";
-    for (const { segment } of seg.segment(line)) {
-      carry += segment;
-      if (!ABBREVIATION.test(carry)) { out.push(carry.trim()); carry = ""; }
-    }
-    out.push(carry.trim());
-  }
-  return out.filter(Boolean);
-}
+  s.replace(/\r/g, "").replace(/[\u00ad\u2010-]\n(?=[a-z])/g, "").replace(/([^\n])\n(?!\n)/g, "$1 ").replace(/ {2,}/g, " ");
 
 // chat title from the question's key terms, so no extra model call
 export const chatTitle = (terms: string[]) =>

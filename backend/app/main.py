@@ -1,13 +1,13 @@
 import csv
 import io
 import json
+import base64
 import logging
 import secrets
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from app.images import find_images
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -19,13 +19,13 @@ from app.diagnosis import Verdict, classify
 from app.events import Event, EventStore, MemoryEventStore, SessionId, SupabaseEventStore, strip_unconsented
 from app.explain import Explanation, build_explanation
 from app.glossary import load_glossary
+from app.extract import MAX_FILE_BYTES, MODEL_TYPES, PROMPT, docx_text
 from app.grading import EmptyAnswerError, GradeResult, grade_answer
 from app.llm import GeminiClient, LLMClient, LLMOutputError, LLMResult, TransientLLMError
 from app.metrics import compute_metrics
 from app.models import MAX_PASSAGE_CHARS, QuestionPair
 from app.prompts import study_prompt
 from app.pairs import PassageTooLongError, generate_pair
-from app.tutor import Answer, Feedback, Help, Style, Word, answer_doubt, explain_sentence, explain_word, express
 
 log = logging.getLogger("bodhi")
 settings = Settings.from_env()
@@ -76,8 +76,8 @@ class Metered:
     def __init__(self, llm: LLMClient):
         self.llm, self.calls, self.input_tokens, self.output_tokens = llm, 0, 0, 0
 
-    def generate_json(self, system: str, user: str) -> LLMResult:
-        r = self.llm.generate_json(system, user)
+    def generate_json(self, system: str, user: str, *file) -> LLMResult:
+        r = self.llm.generate_json(system, user, *file)
         self.calls += 1
         self.input_tokens += r.input_tokens
         self.output_tokens += r.output_tokens
@@ -131,6 +131,12 @@ class StudyRequest(BaseModel):
     action: Literal["summarise", "notes", "explain", "quiz"]
     language: Literal["en", "hi", "hinglish"]
     length: Literal["tldr", "standard", "detailed"] = "standard"
+
+
+class ExtractRequest(BaseModel):
+    session_id: SessionId
+    name: str
+    data: str = Field(max_length=MAX_FILE_BYTES * 4 // 3 + 4)  # base64
 
 
 class QuizQuestion(BaseModel):
@@ -200,40 +206,27 @@ def study_endpoint(body: StudyRequest, llm: LLMClient = Depends(get_llm),
         raise LLMOutputError("empty or invalid study output")
     return out
 
-class ImageRequest(BaseModel):
-    session_id: SessionId
-    text: str = Field(min_length=1, max_length=MAX_PASSAGE_CHARS)
 
-
-@app.post("/api/images")
-def images_endpoint(body: ImageRequest, llm: LLMClient = Depends(get_llm),
-                    store: EventStore = Depends(get_event_store)):
-    return _metered("images", body.session_id, llm, store,
-                    lambda m: find_images(m, body.text))
-
-
-class TutorRequest(BaseModel):
-    session_id: SessionId
-    passage: str = Field(max_length=MAX_PASSAGE_CHARS)
-    sentence: str = Field(min_length=1, max_length=MAX_PASSAGE_CHARS)
-    style: Style = "hinglish"
-    action: Literal["meaning", "example", "why", "word", "ask", "express"]
-    input: str = Field("", max_length=1000)  # the term, doubt or attempt
-    history: list[str] = Field([], max_length=6)
-
-
-@app.post("/api/tutor")
-def tutor_endpoint(body: TutorRequest, llm: LLMClient = Depends(get_llm),
-                   store: EventStore = Depends(get_event_store)) -> Help | Word | Answer | Feedback:
-    b = body
-    if b.action in ("word", "ask") and not b.input.strip():
-        raise HTTPException(422, "Please write something first.")
-    run = {
-        "word": lambda m: explain_word(m, b.sentence, b.input, b.style, GLOSSARY),
-        "ask": lambda m: answer_doubt(m, b.passage, b.sentence, b.input, b.style, b.history),
-        "express": lambda m: express(m, b.passage, b.sentence, b.input, b.style),
-    }.get(b.action, lambda m: explain_sentence(m, b.passage, b.sentence, b.action, b.style, GLOSSARY))
-    return _metered("tutor", b.session_id, llm, store, run)
+@app.post("/api/extract")
+def extract_endpoint(body: ExtractRequest, llm: LLMClient = Depends(get_llm),
+                     store: EventStore = Depends(get_event_store)) -> dict[str, str]:
+    kind = body.name.rsplit(".", 1)[-1].lower()
+    try:
+        raw = base64.b64decode(body.data, validate=True)
+        if kind == "txt":
+            text = raw.decode("utf-8-sig")
+        elif kind == "docx":
+            text = docx_text(raw)
+        elif kind in MODEL_TYPES:
+            text = _metered("extract", body.session_id, llm, store, lambda m: m.generate_json(
+                PROMPT, "Extract the text.", (raw, MODEL_TYPES[kind]))).data.get("text")
+        else:
+            raise HTTPException(415, "Unsupported file type.")
+    except ValueError as e:
+        raise HTTPException(422, "Could not read this file.") from e
+    if not isinstance(text, str) or not text.strip():
+        raise HTTPException(422, "No readable text found.")
+    return {"text": text.strip()}
 
 
 def require_admin(x_admin_token: str = Header("")):
