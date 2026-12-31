@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from app.config import Settings
 from app.diagnosis import Verdict, classify
-from app.events import Event, EventStore, MemoryEventStore, SessionId, SupabaseEventStore, strip_unconsented
+from app.events import ACTION_FIELDS, ACTIONS, Event, EventStore, hash_id, MemoryEventStore, SessionId, SupabaseEventStore, strip_unconsented
 from app.explain import Explanation, build_explanation
 from app.glossary import load_glossary
 from app.extract import MAX_FILE_BYTES, MODEL_TYPES, PROMPT, docx_text
@@ -93,7 +93,7 @@ def _metered(endpoint: str, session_id: str, llm: LLMClient, store: EventStore, 
     finally:
         if meter.calls:
             try:
-                store.add(Event(session_id=session_id, type="llm_usage", payload={
+                store.add(Event(session_id=hash_id(session_id), type="llm_usage", payload={
                     "endpoint": endpoint,
                     "input_tokens": meter.input_tokens,
                     "output_tokens": meter.output_tokens,
@@ -276,6 +276,10 @@ def require_admin(x_admin_token: str = Header("")):
 def add_event(event: Event, store: EventStore = Depends(get_event_store)):
     if event.type == "llm_usage" or len(json.dumps(event.payload)) > 10_000:
         raise HTTPException(422, "Event not accepted.")
+    if event.type in ACTIONS and not all(
+            k in ACTION_FIELDS and isinstance(v, str) and len(v) <= 60 for k, v in event.payload.items()):
+        raise HTTPException(422, "Event not accepted.")
+    event = event.model_copy(update={"session_id": hash_id(event.session_id)})
     store.add(strip_unconsented(event, store))
     return Response(status_code=204)
 
@@ -303,4 +307,7 @@ def events_csv(store: EventStore = Depends(get_event_store)):
 
 @app.delete("/api/events/{session_id}")
 def delete_events(session_id: str, store: EventStore = Depends(get_event_store)):
-    return {"deleted": store.delete_session(session_id)}
+    deleted = store.delete_session(hash_id(session_id))
+    if len(session_id) == 36:  # rows saved before hashing hold the raw UUID; a 64-char hash never matches here
+        deleted += store.delete_session(session_id)
+    return {"deleted": deleted}

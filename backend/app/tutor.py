@@ -43,6 +43,8 @@ class Answer(BaseModel):
 class Feedback(BaseModel):
     status: Literal["needs_more", "needs_correction", "ok"]
     starter: str = ""
+    kept_ideas: list[str] = []
+    key_terms_used: list[str] = []
     missing_points: list[str] = []
     incorrect_points: list[str] = []
     rewrite: str = ""
@@ -105,9 +107,11 @@ def express(llm: LLMClient, passage: str, sentence: str, attempt: str, style: St
     system = ("Check the student's attempt to state the idea of the sentence. It may be Hindi, Hinglish or "
               "English, and short answers or formulas can be right." + _say(style) +
               ' status: "needs_more" if there is no idea yet, "needs_correction" if something is wrong, else "ok". '
-              "Keys: status, starter (only for needs_more), missing_points, incorrect_points.")
+              "Keys: status, starter (only for needs_more), kept_ideas (what the student got right), "
+              "key_terms_used (technical terms in the attempt), missing_points, incorrect_points.")
     out = _call(llm, Feedback, system, _json(passage=passage, sentence=sentence, attempt=attempt))
     out.rewrite = ""
+    out.key_terms_used = [t for t in out.key_terms_used if t.strip() and not missing_terms(attempt, [t])]
     if out.status == "ok":
         # this call never sees the textbook, so it cannot add facts from it
         out.rewrite = _call(llm, _Rewrite,

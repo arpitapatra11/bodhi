@@ -8,6 +8,8 @@ import Notes from "./Notes";
 import CopyButton from "./CopyButton";
 import StudyPanel from "./StudyPanel";
 import Reader from "./Reader";
+import Revise from "./Revise";
+import { clearWords } from "./revise";
 import type { Reply } from "./Sentences";
 import { verdictCopy } from "./copy";
 import { strings, type Lang } from "./i18n";
@@ -24,7 +26,7 @@ function sessionId(): string {
   } catch { return crypto.randomUUID(); }
 }
 
-type Tab = "chat" | "notes" | "reader";
+type Tab = "chat" | "notes" | "reader" | "revise";
 
 export default function App() {
   const [flow, dispatch] = useReducer(reduce, initialFlow);
@@ -112,6 +114,7 @@ export default function App() {
     await queue.current;
     await api.deleteMyData(session);
     try { localStorage.removeItem(KEY); } catch { /* nothing stored */ }
+    clearWords();
     setSession(sessionId()); setName(""); setConfirming(false); setDraft(""); setAnswers({}); setAdult(false); setKeep(false); setChats([]); setPick(""); setNoteText(""); setReadText(""); setNamed(false); setTool("chat"); setTabs([]);
     dispatch({ type: "deleted" });
   });
@@ -211,6 +214,7 @@ export default function App() {
               <button onClick={later}>{icon("M5 4v16M10 4v16M14 5l5 15")}{t.lib}</button>
               <button onClick={() => openTab("notes")}>{icon("M6 3h9l4 4v14H6zM9 12h7M9 16h7")}{t.notes}</button>
               <button onClick={() => openTab("reader")}>{icon("M12 6c-2-2-5-2-8-1v13c3-1 6-1 8 1 2-2 5-2 8-1V5c-3-1-6-1-8 1zM12 6v13")}{t.reader}</button>
+              <button onClick={() => openTab("revise")}>{icon("M6 3h12v18l-6-4-6 4z")}{t.revise}</button>
               {confirming ? (
                 <div className="sub">
                   <p>{t.delQ}</p>
@@ -241,16 +245,20 @@ export default function App() {
               <button aria-label={t.bigger} title={t.bigger} disabled={settings.textScale >= 1.5} onClick={() => resize(1)}>+</button>
             </div>
             <button className="dysmode" aria-pressed={!!settings.readingFont} onClick={() => change({ ...settings, readingFont: !settings.readingFont })}>{t.font}</button>
+            <button className="tool" aria-label={t.contrast} title={t.contrast} aria-pressed={!!settings.contrast} onClick={() => change({ ...settings, contrast: !settings.contrast })}>
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 6.5a5.5 5.5 0 010 11z" fill="currentColor" stroke="none" /></svg>
+            </button>
             <button className="tool" aria-label={t.light} title={t.light} aria-pressed={!!settings.light} onClick={() => change({ ...settings, light: !settings.light })}>{icon(settings.light ? "M20 14A8 8 0 1110 4a7 7 0 0010 10z" : "M12 8a4 4 0 100 8 4 4 0 000-8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.500 17.500L5 19")}</button>
             {picker}
           </header>
           {tool !== "chat" && (
             <nav className="tabs">
-              {(["chat", ...tabs] as Tab[]).map((x) => <button key={x} aria-current={tool === x ? "page" : undefined} onClick={() => setTool(x)}>{x === "chat" ? title || t.chatTab : x === "notes" ? t.notes : t.reader}</button>)}
+              {(["chat", ...tabs] as Tab[]).map((x) => <button key={x} aria-current={tool === x ? "page" : undefined} onClick={() => setTool(x)}>{x === "chat" ? title || t.chatTab : x === "notes" ? t.notes : x === "revise" ? t.revise : t.reader}</button>)}
             </nav>
           )}
           {tabs.includes("notes") && <div className="scroll" hidden={tool !== "notes"}><Notes text={noteText} onText={setNoteText} session={session} t={t} onClose={() => closeTab("notes")} /></div>}
           {tabs.includes("reader") && <div className="scroll" hidden={tool !== "reader"}><Reader text={readText} onText={setReadText} t={t} onClose={() => closeTab("reader")} /></div>}
+          {tool === "revise" && <div className="scroll"><Revise t={t} onClose={() => closeTab("revise")} /></div>}
           <div className="chatview" hidden={tool !== "chat"}>
           <div className="scroll">
             <div className="column" aria-live="polite">

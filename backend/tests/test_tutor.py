@@ -30,3 +30,8 @@ def test_tutor_endpoint(client_with_fake):
     body = {"session_id": "s", "passage": "p", "sentence": "s.", "action": "ask"}
     assert client.post("/api/tutor", json=body).status_code == 422
     assert client.post("/api/tutor", json=body | {"input": "why?"}).json()["source"] == "additional"
+
+
+def test_only_terms_the_student_wrote_are_credited():
+    llm = FakeLLM([{"status": "needs_correction", "kept_ideas": ["moves"], "key_terms_used": ["inertia", "force"]}])
+    assert express(llm, "p", "s", "inertia keeps it moving", "en").key_terms_used == ["inertia"]

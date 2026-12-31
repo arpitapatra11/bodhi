@@ -161,3 +161,28 @@ it("loads pictures from the Explain Visually button", async () => {
   await screen.findByText("No suitable pictures found.");
   expect(urls.filter((u) => u.endsWith("/api/images")).length).toBe(1);
 });
+
+it("saves a tapped word, logs no written text, reports, and toggles contrast", async () => {
+  const events: any[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+    const body = JSON.parse(init.body as string);
+    if (url.endsWith("/api/events")) { events.push(body); return new Response(null, { status: 204 }); }
+    return new Response(JSON.stringify(body.action === "word" ? { meaning_here: "resists change" } : { text: "Simple.", terms: ["inertia"] }));
+  }));
+  render(<App />);
+  type(/First name/, "A"); click("Next");
+  fireEvent.click(screen.getByLabelText(/18 or older/)); click("Continue");
+  type(/Passage/, "Inertia is real."); click("Send");
+  click("Explain"); click("Meaning");
+  await screen.findByText("Simple.");
+  click("This was unclear");
+  click("inertia");
+  await screen.findByText("resists change");
+  click("Revision list");
+  screen.getByRole("region", { name: "Revision list" });
+  click("Revisit"); click("Understood");
+  click("Contrast");
+  expect(document.documentElement.dataset.contrast).toBe("high");
+  expect(events.map((e) => e.type)).toEqual(["consent", "explain", "report_unclear", "word"]);
+  expect(JSON.stringify(events)).not.toContain("is real");
+});

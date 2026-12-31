@@ -145,3 +145,5 @@ header { flex-wrap:wrap; justify-content:flex-end; }
 header select, header .dysmode, header .dysmode[aria-pressed="true"] { border:0; background-color:transparent; color:var(--text); }
 header .dysmode[aria-pressed="true"] { color:var(--primary); font-weight:600; text-decoration:underline; text-underline-offset:.35em; }
 header select option { background:var(--surface); }
+:root[data-contrast="high"] { --bg:#000; --surface:#000; --text:#fff; --muted:#fff; --line:#fff; --primary:#ffd400; --on-primary:#000; --glow:#000; --fade:#000; --side:#000; --bw:2px; }
+:root[data-theme="light"][data-contrast="high"] { --bg:#fff; --surface:#fff; --text:#000; --muted:#000; --line:#000; --primary:#8a3b00; --on-primary:#fff; --glow:#fff; --fade:#fff; --side:#fff; }

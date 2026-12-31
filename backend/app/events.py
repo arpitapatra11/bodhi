@@ -1,11 +1,23 @@
+import hashlib
 from datetime import datetime, timezone
 from typing import Annotated, Literal, Protocol
 
 from pydantic import BaseModel, Field, StringConstraints
 
 EventType = Literal["consent", "question_shown", "answer", "verdict", "dispute",
-                    "report_hindi", "report_unclear", "llm_usage"]
+                    "report_hindi", "report_unclear", "llm_usage",
+                    "explain", "word", "ask", "attempt"]
 SessionId = Annotated[str, StringConstraints(min_length=1, max_length=64)]
+
+
+# what a student did, never what they read or wrote: only these short fields are kept
+ACTIONS = ("explain", "word", "ask", "attempt")
+ACTION_FIELDS = ("style", "mode", "term", "status")
+
+
+def hash_id(session_id: str) -> str:
+    """Only this is stored, so an export cannot be used to delete someone's data."""
+    return hashlib.sha256(session_id.encode()).hexdigest()
 
 
 class Event(BaseModel):

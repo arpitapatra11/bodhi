@@ -29,6 +29,7 @@ export default function StudyPanel({ text, session, t, only, onAsk, onReply }: {
   const [state, setState] = useState<"" | "busy" | "failed">("");
   const run = async (language: api.StudyLang) => {
     setState("busy"); setOut(undefined);
+    api.track(session, "explain", { style: language, mode: action as string });
     try { setOut(await api.study(session, text, action as api.Action, language, length)); setState(""); }
     catch { setState("failed"); }
   };
@@ -37,7 +38,7 @@ export default function StudyPanel({ text, session, t, only, onAsk, onReply }: {
   return (
     <div className="bot">
       {!only && <div className="chips">
-        {actions.map(([a, label]) => <button key={a} aria-pressed={action === a} disabled={state === "busy"} onClick={() => { setAction(a); setOut(undefined); setState(""); }}>{label}</button>)}
+        {actions.map(([a, label]) => <button key={a} aria-pressed={action === a} disabled={state === "busy"} onClick={() => { setAction(a); setOut(undefined); setState(""); if (a === "visual") api.track(session, "explain", { mode: a }); }}>{label}</button>)}
         {onAsk && <button onClick={onAsk}>{t.askBtn}</button>}
       </div>}
       {action === "summarise" && <div className="chips">{(["tldr", "standard", "detailed"] as const).map((l) => <button key={l} aria-pressed={length === l} disabled={state === "busy"} onClick={() => { setLength(l); setOut(undefined); }}>{t[l]}</button>)}</div>}

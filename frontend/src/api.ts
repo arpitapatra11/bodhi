@@ -41,7 +41,7 @@ export type TutorAction = "meaning" | "example" | "why" | "word" | "ask" | "expr
 export type Tutor = {
   text?: string; tip?: string; terms?: string[]; unsure?: boolean; source?: "passage" | "additional";
   meaning_here?: string; everyday_meaning?: string; confused_with?: string; exam_use?: string; formal_hi?: string | null;
-  status?: "needs_more" | "needs_correction" | "ok"; starter?: string; missing_points?: string[]; incorrect_points?: string[]; rewrite?: string;
+  status?: "needs_more" | "needs_correction" | "ok"; starter?: string; kept_ideas?: string[]; key_terms_used?: string[]; missing_points?: string[]; incorrect_points?: string[]; rewrite?: string;
 };
 export const tutor = (body: { session_id: string; passage: string; sentence: string; style: Style; action: TutorAction; input?: string; history?: string[] }) =>
   post<Tutor>("/api/tutor", body);
@@ -56,3 +56,6 @@ export async function extract(session_id: string, file: File) {
   });
   return post<{ text: string }>("/api/extract", { session_id, name: file.name, data });
 }
+// a lost log never gets in the student's way
+export const track = (sessionId: string, type: EventType, payload: object) =>
+  sendEvent({ sessionId, firstName: "", type, payload }).catch(() => {});
