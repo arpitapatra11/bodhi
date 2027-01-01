@@ -24,7 +24,7 @@ from app.extract import MAX_FILE_BYTES, MODEL_TYPES, PROMPT, docx_text
 from app.grading import EmptyAnswerError, GradeResult, grade_answer
 from app.llm import GeminiClient, LLMClient, LLMOutputError, LLMResult, TransientLLMError
 from app.metrics import compute_metrics
-from app.models import MAX_PASSAGE_CHARS, QuestionPair
+from app.models import MAX_PASSAGE_CHARS, MAX_STUDY_CHARS, QuestionPair
 from app.prompts import study_prompt
 from app.pairs import PassageTooLongError, generate_pair
 from app.tutor import Answer, Feedback, Help, Style, Word, answer_doubt, explain_sentence, explain_word, express
@@ -192,7 +192,7 @@ def explain_endpoint(body: ExplainRequest, llm: LLMClient = Depends(get_llm),
 @app.post("/api/study")
 def study_endpoint(body: StudyRequest, llm: LLMClient = Depends(get_llm),
                    store: EventStore = Depends(get_event_store)) -> StudyResponse:
-    if len(body.text) > MAX_PASSAGE_CHARS:
+    if len(body.text) > MAX_STUDY_CHARS:
         raise PassageTooLongError()
     if not body.text.strip():
         raise HTTPException(422, "Please add some text first.")

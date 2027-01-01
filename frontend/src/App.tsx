@@ -1,3 +1,7 @@
+import Books from "./Books";
+import ChatBook from "./ChatBook";
+import PickBook from "./PickBook";
+import { clearBooks, listBooks, saveBook, type Book } from "./bookStore";
 import Listen from "./Listen";
 import Pictures from "./Pictures";
 import { useEffect, useReducer, useRef, useState } from "react";
@@ -6,10 +10,10 @@ import { applySettings, loadSettings, saveSettings, type A11ySettings } from "./
 import { chatTitle, reflow } from "./text";
 import Notes from "./Notes";
 import CopyButton from "./CopyButton";
-import StudyPanel from "./StudyPanel";
+import TextParts from "./TextParts";
 import Reader from "./Reader";
 import Revise from "./Revise";
-import { clearWords } from "./revise";
+import { clearWords } from "./reviseStore";
 import type { Reply } from "./Sentences";
 import { verdictCopy } from "./copy";
 import { strings, type Lang } from "./i18n";
@@ -26,7 +30,7 @@ function sessionId(): string {
   } catch { return crypto.randomUUID(); }
 }
 
-type Tab = "chat" | "notes" | "reader" | "revise";
+type Tab = "chat" | "notes" | "reader" | "revise" | "books";
 
 export default function App() {
   const [flow, dispatch] = useReducer(reduce, initialFlow);
@@ -59,6 +63,9 @@ export default function App() {
   const [noteText, setNoteText] = useState("");
   const [readText, setReadText] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
+  const [chatBook, setChatBook] = useState<Book>();
+  const [picking, setPicking] = useState(false);
+  const [shelf, setShelf] = useState(0); // bumped so an open Library tab reloads
   const [reading, setReading] = useState(false);
   const end = useRef<HTMLDivElement>(null);
   const shownKey = useRef("");
@@ -113,9 +120,11 @@ export default function App() {
   const remove = () => run(async () => {
     await queue.current;
     await api.deleteMyData(session);
+    await clearBooks().catch(() => {});
+    setTabs([]);
     try { localStorage.removeItem(KEY); } catch { /* nothing stored */ }
     clearWords();
-    setSession(sessionId()); setName(""); setConfirming(false); setDraft(""); setAnswers({}); setAdult(false); setKeep(false); setChats([]); setPick(""); setNoteText(""); setReadText(""); setNamed(false); setTool("chat"); setTabs([]);
+    setSession(sessionId()); setName(""); setConfirming(false); setDraft(""); setAnswers({}); setAdult(false); setKeep(false); setChats([]); setPick(""); setChatBook(undefined); setNoteText(""); setReadText(""); setNamed(false); setTool("chat"); setTabs([]);
     dispatch({ type: "deleted" });
   });
 
@@ -138,17 +147,17 @@ export default function App() {
       : [{ id: flow.questionId, flow, answers, pinned: false }, ...all]);
   }, [flow, answers]);
 
-  const restart = () => { dispatch({ type: "restart" }); setDraft(""); setAnswers({}); setSent([]); setError(""); setPick(""); };
+  const restart = () => { dispatch({ type: "restart" }); setDraft(""); setAnswers({}); setSent([]); setError(""); setPick(""); setChatBook(undefined); };
   const starting = flow.step === "start" || flow.step === "consent";
   const tooLong = starting && draft.length > 4000;
   const ready = !busy && !tooLong && !!draft.trim() && (starting ? !!name.trim() : !!stage);
   const later = () => { setMenu(false); setSoon(true); setTimeout(() => setSoon(false), 2500); };
   const icon = (d: string) => <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d={d} /></svg>;
-  const welcome = starting && !pending && !pick;
+  const welcome = starting && !pending && !pick && !chatBook;
   const passage = flow.passage || pending;
   const long = passage.length > 300;
   const narrowClose = () => { if (window.innerWidth <= 736) setSide(false); };
-  const open = (c: Chat) => { setTool("chat"); dispatch({ type: "open", flow: c.flow }); setAnswers(c.answers); setDraft(""); setSent([]); setError(""); setFull(false); setPick(""); narrowClose(); };
+  const open = (c: Chat) => { setTool("chat"); dispatch({ type: "open", flow: c.flow }); setAnswers(c.answers); setDraft(""); setSent([]); setError(""); setFull(false); setPick(""); setChatBook(undefined); narrowClose(); };
   const title = flow.pair ? chatTitle(flow.pair.key_terms_en) : "";
   const list = (label: string, pinned: boolean) => {
     const items = chats.filter((c) => c.pinned === pinned && chatTitle(c.flow.pair!.key_terms_en).toLowerCase().includes((query ?? "").toLowerCase()));
@@ -166,7 +175,7 @@ export default function App() {
     );
   };
   const box = reply?.label ?? (starting ? t.passage : t.answer);
-  const send = () => { if (!ready) return; if (!starting) submit(stage!, draft); else if (reply) { const text = draft; reply.send(text).then((ok) => ok && setDraft((d) => (d === text ? "" : d))); } else { setPick(draft.trim()); setFull(false); setDraft(""); setError(""); } };
+  const send = () => { if (!ready) return; if (!starting) submit(stage!, draft); else if (reply) { const text = draft; reply.send(text).then((ok) => ok && setDraft((d) => (d === text ? "" : d))); } else { setChatBook(undefined); setPick(draft.trim()); setFull(false); setDraft(""); setError(""); } };
 
   // the chat stays mounted while hidden, so switching tabs loses nothing
   const openTab = (x: Tab) => { setTool(x); if (x !== "chat" && !tabs.includes(x)) setTabs([...tabs, x]); narrowClose(); };
@@ -175,11 +184,19 @@ export default function App() {
   const attach = async (file?: File) => {
     if (!file) return;
     setMenu(false); setError("");
+    // PDFs are kept in the Library on this device; nothing is uploaded here
+    if (/\.pdf$/i.test(file.name)) {
+      const known = (await listBooks().catch(() => [])).find((b) => b.name === file.name && b.file.size === file.size);
+      const book: Book = known ?? { id: crypto.randomUUID(), name: file.name, file, notes: {} };
+      setPick(""); setReply(null); setChatBook(book);
+      if (!known) await saveBook(book).then(() => setShelf((n) => n + 1), () => setError(t.noStore));
+      return;
+    }
     if (file.size > 5 * 1024 * 1024) return setError(t.fileBig);
     setReading(true);
     try {
       const { text } = await api.extract(session, file);
-      setDraft((d) => [d.trim(), reflow(text)].filter(Boolean).join("\n\n"));
+      setChatBook(undefined); setReply(null); setFull(false); setPick(reflow(text));
     } catch { setError(t.fileFail); }
     setReading(false);
   };
@@ -211,7 +228,7 @@ export default function App() {
             {query !== null && <input className="search" autoFocus aria-label={t.search} placeholder={t.search} value={query} onChange={(e) => setQuery(e.target.value)} />}
             <nav>
               <button disabled={busy} onClick={() => { restart(); setTool("chat"); narrowClose(); }}>{icon("M12 5H5v14h14v-7M17 4l3 3-9 9H8v-3z")}{t.fresh}</button>
-              <button onClick={later}>{icon("M5 4v16M10 4v16M14 5l5 15")}{t.lib}</button>
+              <button onClick={() => openTab("books")}>{icon("M5 4v16M10 4v16M14 5l5 15")}{t.lib}</button>
               <button onClick={() => openTab("notes")}>{icon("M6 3h9l4 4v14H6zM9 12h7M9 16h7")}{t.notes}</button>
               <button onClick={() => openTab("reader")}>{icon("M12 6c-2-2-5-2-8-1v13c3-1 6-1 8 1 2-2 5-2 8-1V5c-3-1-6-1-8 1zM12 6v13")}{t.reader}</button>
               <button onClick={() => openTab("revise")}>{icon("M6 3h12v18l-6-4-6 4z")}{t.revise}</button>
@@ -253,9 +270,10 @@ export default function App() {
           </header>
           {tool !== "chat" && (
             <nav className="tabs">
-              {(["chat", ...tabs] as Tab[]).map((x) => <button key={x} aria-current={tool === x ? "page" : undefined} onClick={() => setTool(x)}>{x === "chat" ? title || t.chatTab : x === "notes" ? t.notes : x === "revise" ? t.revise : t.reader}</button>)}
+              {(["chat", ...tabs] as Tab[]).map((x) => <button key={x} aria-current={tool === x ? "page" : undefined} onClick={() => setTool(x)}>{x === "chat" ? title || t.chatTab : x === "notes" ? t.notes : x === "books" ? t.lib : x === "revise" ? t.revise : t.reader}</button>)}
             </nav>
           )}
+          {tabs.includes("books") && <div className="scroll" hidden={tool !== "books"}><Books key={shelf} session={session} t={t} /></div>}
           {tabs.includes("notes") && <div className="scroll" hidden={tool !== "notes"}><Notes text={noteText} onText={setNoteText} session={session} t={t} onClose={() => closeTab("notes")} /></div>}
           {tabs.includes("reader") && <div className="scroll" hidden={tool !== "reader"}><Reader text={readText} onText={setReadText} t={t} onClose={() => closeTab("reader")} /></div>}
           {tool === "revise" && <div className="scroll"><Revise t={t} onClose={() => closeTab("revise")} /></div>}
@@ -268,13 +286,15 @@ export default function App() {
                   <p>{named ? `${t.greet}, ${name.trim()}` : t.hello}</p>
                   <h1>{t.ask}</h1>
                 </div>
+              ) : chatBook && starting && !pending ? (
+                <ChatBook key={chatBook.id} book={chatBook} session={session} t={t} onReply={setReply} onAsk={(text) => start(name.trim(), text)} />
               ) : pick && starting && !pending ? (
                 <>
                   <div className="me">
                     {pick.length > 300 && !full ? pick.slice(0, 300).trimEnd() + "…" : pick}
                     {pick.length > 300 && <button className="more" aria-expanded={full} onClick={() => setFull(!full)}>{full ? t.less + " ˄" : t.more + " ˅"}</button>}
                   </div>
-                  <StudyPanel key={pick} text={pick} session={session} t={t} onReply={setReply} onAsk={() => start(name.trim(), pick)} />
+                  <TextParts key={pick} text={pick} session={session} t={t} onReply={setReply} onAsk={(text) => start(name.trim(), text)} />
                 </>
               ) : (
                 <>
@@ -336,7 +356,7 @@ export default function App() {
               {menu && (
                 <div className="menu">
                   <button disabled={!starting || reading} onClick={() => fileInput.current?.click()}>{icon("M20 11l-8.5 8.5a5 5 0 01-7-7L13 4a3.5 3.5 0 015 5l-8.5 8.5a2 2 0 01-3-3L14 7")}<b>{t.upload}</b><span>{t.uploadSub}</span></button>
-                  <button onClick={later}>{icon("M4 7h16v13H4zM7 4h10")}<b>{t.library}</b><span>{t.librarySub}</span></button>
+                  <button onClick={() => { setMenu(false); setPicking(true); }}>{icon("M4 7h16v13H4zM7 4h10")}<b>{t.library}</b><span>{t.librarySub}</span></button>
                 </div>
               )}
               <div className={!pending && (big || draft.length > 200) ? "composer tall" : "composer"}>
@@ -364,6 +384,7 @@ export default function App() {
           </div>
         </main>
       </div>
+      {picking && <PickBook t={t} onClose={() => setPicking(false)} onPick={(b) => { setPicking(false); setPick(""); setReply(null); setError(""); setChatBook(b); }} />}
       {flow.step === "consent" && !named && (
         <div className="overlay">
           <form className="modal" role="dialog" aria-modal="true" aria-labelledby="nt" onSubmit={(e) => { e.preventDefault(); if (name.trim()) setNamed(true); }}>

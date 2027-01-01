@@ -1,3 +1,4 @@
+import { chunk, pageParts } from "./bookStore";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { jpegPdf } from "./download";
 import { stats } from "./text";
@@ -185,4 +186,14 @@ it("saves a tapped word, logs no written text, reports, and toggles contrast", a
   expect(document.documentElement.dataset.contrast).toBe("high");
   expect(events.map((e) => e.type)).toEqual(["consent", "explain", "report_unclear", "word"]);
   expect(JSON.stringify(events)).not.toContain("is real");
+});
+
+it("cuts a long chapter into parts the server accepts", () => {
+  const parts = chunk("A short sentence. ".repeat(1500));
+  expect(parts.length).toBeGreaterThan(1);
+  expect(parts.every((p) => p.length <= 11800 && p.endsWith("."))).toBe(true);
+});
+
+it("keeps page numbers with each part", () => {
+  expect(pageParts(["aaaa", "bbbb", "cccc"], 3, 10).map((p) => [p.from, p.to])).toEqual([[3, 4], [5, 5]]);
 });

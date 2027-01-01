@@ -2,7 +2,7 @@ import Listen from "./Listen";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as api from "./api";
 import { sentences } from "./text";
-import { addWord } from "./revise";
+import { addWord } from "./reviseStore";
 import type { strings, Lang } from "./i18n";
 
 // what the chat composer sends to while a doubt or an exam attempt is open

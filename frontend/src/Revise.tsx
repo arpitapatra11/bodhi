@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { loadWords, saveWords, type Word } from "./revise";
+import { loadWords, saveWords, type Word } from "./reviseStore";
 import type { strings, Lang } from "./i18n";
 
 export default function Revise({ t, onClose }: { t: (typeof strings)[Lang]; onClose: () => void }) {

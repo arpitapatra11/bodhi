@@ -3,6 +3,7 @@ from typing import Annotated
 from pydantic import BaseModel, StringConstraints
 
 MAX_PASSAGE_CHARS = 4000
+MAX_STUDY_CHARS = 12000  # notes, summaries, quizzes and explanations
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 
 

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { save, docxBlob, pdfBlob } from "./download";
 import CopyButton from "./CopyButton";
 import Sentences, { type Reply } from "./Sentences";
+import { chunk } from "./bookStore";
 import * as api from "./api";
 import type { strings, Lang } from "./i18n";
 
@@ -22,7 +23,7 @@ function Quiz({ questions, t }: { questions: api.Study["questions"]; t: T }) {
 }
 
 // actions, then a language, then the result
-export default function StudyPanel({ text, session, t, only, onAsk, onReply }: { text: string; session: string; t: T; only?: api.Action; onAsk?: () => void; onReply?: (r: Reply | null) => void }) {
+export default function StudyPanel({ text, session, t, only, onAsk, onReply }: { text: string; session: string; t: T; only?: api.Action; onAsk?: (text: string) => void; onReply?: (r: Reply | null) => void }) {
   const [action, setAction] = useState<api.Action | "visual" | undefined>(only);
   const [out, setOut] = useState<api.Study>();
   const [length, setLength] = useState<api.Length>("standard");
@@ -34,19 +35,25 @@ export default function StudyPanel({ text, session, t, only, onAsk, onReply }: {
     catch { setState("failed"); }
   };
   const actions: [api.Action | "visual", string][] = [["notes", t.notes], ["summarise", t.summarise], ["quiz", t.quiz], ["explain", t.explain], ["visual", t.visual]];
-  const off = state === "busy" || !text.trim() || text.length > 4000;
+  const off = state === "busy" || !text.trim() || text.length > 12000;
+  // the tutor, pictures and question check take one passage, so long text is offered in sections
+  const pieces = chunk(text, 3900);
+  const [at, setAt] = useState(0);
+  const [asking, setAsking] = useState(false);
+  const piece = pieces[at] ?? text;
   return (
     <div className="bot">
       {!only && <div className="chips">
-        {actions.map(([a, label]) => <button key={a} aria-pressed={action === a} disabled={state === "busy"} onClick={() => { setAction(a); setOut(undefined); setState(""); if (a === "visual") api.track(session, "explain", { mode: a }); }}>{label}</button>)}
-        {onAsk && <button onClick={onAsk}>{t.askBtn}</button>}
+        {actions.map(([a, label]) => <button key={a} aria-pressed={action === a} disabled={state === "busy"} onClick={() => { setAsking(false); setAction(a); setOut(undefined); setState(""); if (a === "visual") api.track(session, "explain", { mode: a }); }}>{label}</button>)}
+        {onAsk && <button onClick={() => { if (pieces.length > 1) { setAsking(true); setAction(undefined); } else onAsk(piece); }}>{t.askBtn}</button>}
       </div>}
+      {pieces.length > 1 && (action === "explain" || action === "visual" || asking) && <div className="chips">{pieces.map((_, i) => <button key={i} aria-pressed={at === i} onClick={() => { setAt(i); if (asking) onAsk?.(pieces[i]); }}>{t.section} {i + 1}</button>)}</div>}
       {action === "summarise" && <div className="chips">{(["tldr", "standard", "detailed"] as const).map((l) => <button key={l} aria-pressed={length === l} disabled={state === "busy"} onClick={() => { setLength(l); setOut(undefined); }}>{t[l]}</button>)}</div>}
-      {action === "explain" && onReply && <Sentences passage={text} session={session} t={t} onReply={onReply} />}
-      {action === "visual" && text.length <= 4000 && <Pictures text={text} session={session} auto />}
-      {action && action !== "explain" && action !== "visual" && <><p className="hint">{t.chooseLang}</p>
+      {action === "explain" && onReply && <Sentences key={piece} passage={piece} session={session} t={t} onReply={onReply} />}
+      {action === "visual" && <Pictures key={piece} text={piece} session={session} auto />}
+      {action && (action !== "explain" || !onReply) && action !== "visual" && <><p className="hint">{t.chooseLang}</p>
         <div className="chips">{langs.map(([l, label]) => <button key={l} disabled={off} onClick={() => run(l)}>{label}</button>)}</div></>}
-      {text.length > 4000 && <p className="error">{t.tooLong}</p>}
+      {text.length > 12000 && <p className="error">{t.tooLong.replace("4000", "12000")}</p>}
       {state === "busy" && <p className="thinking" role="status"><i aria-hidden="true" />{t.thinking}</p>}
       {state === "failed" && <p className="error" role="alert">{t.failed}</p>}
       {out && (action === "quiz" ? <Quiz key={out.questions[0]?.question} questions={out.questions} t={t} />
