@@ -8,7 +8,8 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import * as api from "./api";
 import { useCloud } from "./cloud";
 import { applySettings, loadSettings, saveSettings, type A11ySettings } from "./a11y";
-import { chatTitle, reflow } from "./text";
+import { chatTitle, isQuestion, reflow } from "./text";
+import OpenChat from "./OpenChat";
 import Notes from "./Notes";
 import CopyButton from "./CopyButton";
 import TextParts from "./TextParts";
@@ -60,6 +61,7 @@ export default function App() {
   const [tool, setTool] = useState<Tab>("chat");
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [pick, setPick] = useState("");
+  const [question, setQuestion] = useState("");
   const [reply, setReply] = useState<Reply | null>(null);
   const [noteText, setNoteText] = useState("");
   const [readText, setReadText] = useState("");
@@ -129,7 +131,7 @@ export default function App() {
     setTabs([]);
     try { localStorage.removeItem(KEY); } catch { /* nothing stored */ }
     clearWords();
-    setSession(sessionId()); setName(""); setConfirming(false); setDraft(""); setAnswers({}); setAdult(false); setKeep(false); setChats([]); setPick(""); setChatBook(undefined); setNoteText(""); setReadText(""); setNamed(false); setTool("chat"); setTabs([]);
+    setSession(sessionId()); setName(""); setConfirming(false); setDraft(""); setAnswers({}); setAdult(false); setKeep(false); setChats([]); setPick(""); setQuestion(""); setChatBook(undefined); setNoteText(""); setReadText(""); setNamed(false); setTool("chat"); setTabs([]);
     dispatch({ type: "deleted" });
   });
 
@@ -155,17 +157,17 @@ export default function App() {
       : [{ id: flow.questionId, flow, answers, pinned: false }, ...all]);
   }, [flow, answers]);
 
-  const restart = () => { dispatch({ type: "restart" }); setDraft(""); setAnswers({}); setSent([]); setError(""); setPick(""); setChatBook(undefined); };
+  const restart = () => { dispatch({ type: "restart" }); setDraft(""); setAnswers({}); setSent([]); setError(""); setPick(""); setQuestion(""); setChatBook(undefined); };
   const starting = flow.step === "start" || flow.step === "consent";
   const tooLong = starting && draft.length > 4000;
   const ready = !busy && !tooLong && !!draft.trim() && (starting ? !!name.trim() : !!stage);
   const later = () => { setMenu(false); setSoon(true); setTimeout(() => setSoon(false), 2500); };
   const icon = (d: string) => <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d={d} /></svg>;
-  const welcome = starting && !pending && !pick && !chatBook;
+  const welcome = starting && !pending && !pick && !chatBook && !question;
   const passage = flow.passage || pending;
   const long = passage.length > 300;
   const narrowClose = () => { if (window.innerWidth <= 736) setSide(false); };
-  const open = (c: Chat) => { setTool("chat"); dispatch({ type: "open", flow: { ...c.flow, storeAnswers: flow.storeAnswers } }); setAnswers(c.answers); setDraft(""); setSent([]); setError(""); setFull(false); setPick(""); setChatBook(undefined); narrowClose(); };
+  const open = (c: Chat) => { setTool("chat"); dispatch({ type: "open", flow: { ...c.flow, storeAnswers: flow.storeAnswers } }); setAnswers(c.answers); setDraft(""); setSent([]); setError(""); setFull(false); setPick(""); setQuestion(""); setChatBook(undefined); narrowClose(); };
   const title = flow.pair ? chatTitle(flow.pair.key_terms_en) : "";
   const list = (label: string, pinned: boolean) => {
     const items = chats.filter((c) => c.pinned === pinned && chatTitle(c.flow.pair!.key_terms_en).toLowerCase().includes((query ?? "").toLowerCase()));
@@ -183,7 +185,7 @@ export default function App() {
     );
   };
   const box = reply?.label ?? (starting ? t.passage : t.answer);
-  const send = () => { if (!ready) return; if (!starting) submit(stage!, draft); else if (reply) { const text = draft; reply.send(text).then((ok) => ok && setDraft((d) => (d === text ? "" : d))); } else { setChatBook(undefined); setPick(draft.trim()); setFull(false); setDraft(""); setError(""); } };
+  const send = () => { if (!ready) return; if (!starting) submit(stage!, draft); else if (reply) { const text = draft; reply.send(text).then((ok) => ok && setDraft((d) => (d === text ? "" : d))); } else { setChatBook(undefined); const asked = isQuestion(draft); setPick(asked ? "" : draft.trim()); setQuestion(asked ? draft.trim() : ""); setFull(false); setDraft(""); setError(""); } };
 
   // the chat stays mounted while hidden, so switching tabs loses nothing
   const openTab = (x: Tab) => { setTool(x); if (x !== "chat" && !tabs.includes(x)) setTabs([...tabs, x]); narrowClose(); };
@@ -196,7 +198,7 @@ export default function App() {
     if (/\.pdf$/i.test(file.name)) {
       const known = (await listBooks().catch(() => [])).find((b) => b.name === file.name && b.file.size === file.size);
       const book: Book = known ?? { id: crypto.randomUUID(), name: file.name, file, notes: {} };
-      setPick(""); setReply(null); setChatBook(book);
+      setPick(""); setQuestion(""); setReply(null); setChatBook(book);
       if (!known) await saveBook(book).then(() => setShelf((n) => n + 1), () => setError(t.noStore));
       return;
     }
@@ -204,7 +206,7 @@ export default function App() {
     setReading(true);
     try {
       const { text } = await api.extract(session, file);
-      setChatBook(undefined); setReply(null); setFull(false); setPick(reflow(text));
+      setChatBook(undefined); setReply(null); setFull(false); setPick(reflow(text)); setQuestion("");
     } catch { setError(t.fileFail); }
     setReading(false);
   };
@@ -300,6 +302,8 @@ export default function App() {
                 </div>
               ) : chatBook && starting && !pending ? (
                 <ChatBook key={chatBook.id} book={chatBook} session={session} t={t} onReply={setReply} onAsk={(text) => start(name.trim(), text)} />
+              ) : question && starting && !pending ? (
+                <OpenChat key={question} question={question} session={session} t={t} onReply={setReply} />
               ) : pick && starting && !pending ? (
                 <>
                   <div className="me">
@@ -396,7 +400,7 @@ export default function App() {
           </div>
         </main>
       </div>
-      {picking && <PickBook t={t} onClose={() => setPicking(false)} onPick={(b) => { setPicking(false); setPick(""); setReply(null); setError(""); setChatBook(b); }} />}
+      {picking && <PickBook t={t} onClose={() => setPicking(false)} onPick={(b) => { setPicking(false); setPick(""); setQuestion(""); setReply(null); setError(""); setChatBook(b); }} />}
       {flow.step === "consent" && !named && (
         <div className="overlay">
           <form className="modal" role="dialog" aria-modal="true" aria-labelledby="nt" onSubmit={(e) => { e.preventDefault(); if (name.trim()) setNamed(true); }}>

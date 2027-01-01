@@ -39,3 +39,13 @@ export function pasteReflowed(e: React.ClipboardEvent<HTMLTextAreaElement>, set:
   const el = e.currentTarget;
   set(el.value.slice(0, el.selectionStart) + reflow(e.clipboardData.getData("text")) + el.value.slice(el.selectionEnd));
 }
+
+// a typed question or topic is answered directly; anything else is a passage to study
+export function isQuestion(s: string): boolean {
+  const q = s.trim();
+  if (q.length < 3 || q.length > 300 || q.includes("\n")) return false;
+  return /[?？]$/.test(q)
+    || /^(explain|what|why|how|define|describe|tell me|can you|could you|please|teach|help|kya|kyu|kyon|kaise|क्या|क्यों|कैसे)(\s|$)/i.test(q)
+    || /(samjhao|kya (hai|hota)|समझाओ|समझाइए|क्या है)/i.test(q)
+    || (!/[.!।]$/.test(q) && q.split(/\s+/).length <= 8);
+}

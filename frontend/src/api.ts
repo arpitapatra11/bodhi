@@ -59,3 +59,5 @@ export async function extract(session_id: string, file: File) {
 // a lost log never gets in the student's way
 export const track = (sessionId: string, type: EventType, payload: object) =>
   sendEvent({ sessionId, firstName: "", type, payload }).catch(() => {});
+export const chat = (session_id: string, question: string, language: Style, history: string[]) =>
+  post<{ text: string }>("/api/chat", { session_id, question, language, history });

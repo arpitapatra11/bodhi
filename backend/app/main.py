@@ -6,7 +6,7 @@ import logging
 import secrets
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from app.images import find_images
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
@@ -27,7 +27,7 @@ from app.metrics import compute_metrics
 from app.models import MAX_PASSAGE_CHARS, MAX_STUDY_CHARS, QuestionPair
 from app.prompts import study_prompt
 from app.pairs import PassageTooLongError, generate_pair
-from app.tutor import Answer, Feedback, Help, Style, Word, answer_doubt, explain_sentence, explain_word, express
+from app.tutor import Answer, Feedback, Help, Style, Word, answer_doubt, explain_sentence, explain_word, express, Reply, chat
 
 log = logging.getLogger("bodhi")
 settings = Settings.from_env()
@@ -242,6 +242,22 @@ def tutor_endpoint(body: TutorRequest, llm: LLMClient = Depends(get_llm),
         "express": lambda m: express(m, b.passage, b.sentence, b.input, b.style),
     }.get(b.action, lambda m: explain_sentence(m, b.passage, b.sentence, b.action, b.style, GLOSSARY))
     return _metered("tutor", b.session_id, llm, store, run)
+
+
+class ChatRequest(BaseModel):
+    session_id: SessionId
+    question: str = Field(min_length=1, max_length=MAX_PASSAGE_CHARS)
+    language: Style
+    history: list[Annotated[str, Field(max_length=2000)]] = Field([], max_length=6)
+
+
+@app.post("/api/chat")
+def chat_endpoint(body: ChatRequest, llm: LLMClient = Depends(get_llm),
+                  store: EventStore = Depends(get_event_store)) -> Reply:
+    if not body.question.strip():
+        raise HTTPException(422, "Please write something first.")
+    return _metered("chat", body.session_id, llm, store,
+                    lambda m: chat(m, body.question, body.language, body.history))
 
 
 @app.post("/api/extract")

@@ -40,6 +40,10 @@ class Answer(BaseModel):
     unsure: StrictBool = False
 
 
+class Reply(BaseModel):
+    text: str = Field(min_length=1)
+
+
 class Feedback(BaseModel):
     status: Literal["needs_more", "needs_correction", "ok"]
     starter: str = ""
@@ -118,3 +122,15 @@ def express(llm: LLMClient, passage: str, sentence: str, attempt: str, style: St
                             "Rewrite the attempt in formal exam English. Add no idea, fact or example that is "
                             "not already in it. Keys: rewrite.", _json(attempt=attempt)).rewrite
     return out
+
+
+def chat(llm: LLMClient, question: str, style: Style, history: list[str]) -> Reply:
+    # open learning: no passage, and the question itself is the request, so DATA_RULE does not apply
+    system = (f"You are a friendly tutor for a college student. Answer the question clearly and accurately, with "
+              f"one example where it helps. Write in {STYLES[style]}. Keep English technical terms in English. "
+              "Plain text without markdown, at most 250 words. earlier is the conversation so far. "
+              "Reply with one JSON object with the key text.")
+    try:
+        return Reply.model_validate(llm.generate_json(system, _json(question=question, earlier=history)).data)
+    except ValidationError as e:
+        raise LLMOutputError("bad chat output") from e

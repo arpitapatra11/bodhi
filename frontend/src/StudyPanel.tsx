@@ -23,7 +23,7 @@ function Quiz({ questions, t }: { questions: api.Study["questions"]; t: T }) {
 }
 
 // actions, then a language, then the result
-export default function StudyPanel({ text, session, t, only, onAsk, onReply }: { text: string; session: string; t: T; only?: api.Action; onAsk?: (text: string) => void; onReply?: (r: Reply | null) => void }) {
+export default function StudyPanel({ text, session, t, only, pick, onAsk, onReply }: { text: string; session: string; t: T; only?: api.Action; pick?: api.Action[]; onAsk?: (text: string) => void; onReply?: (r: Reply | null) => void }) {
   const [action, setAction] = useState<api.Action | "visual" | undefined>(only);
   const [out, setOut] = useState<api.Study>();
   const [length, setLength] = useState<api.Length>("standard");
@@ -44,7 +44,7 @@ export default function StudyPanel({ text, session, t, only, onAsk, onReply }: {
   return (
     <div className="bot">
       {!only && <div className="chips">
-        {actions.map(([a, label]) => <button key={a} aria-pressed={action === a} disabled={state === "busy"} onClick={() => { setAsking(false); setAction(a); setOut(undefined); setState(""); if (a === "visual") api.track(session, "explain", { mode: a }); }}>{label}</button>)}
+        {actions.filter(([a]) => !pick || (pick as string[]).includes(a)).map(([a, label]) => <button key={a} aria-pressed={action === a} disabled={state === "busy"} onClick={() => { setAsking(false); setAction(a); setOut(undefined); setState(""); if (a === "visual") api.track(session, "explain", { mode: a }); }}>{label}</button>)}
         {onAsk && <button onClick={() => { if (pieces.length > 1) { setAsking(true); setAction(undefined); } else onAsk(piece); }}>{t.askBtn}</button>}
       </div>}
       {pieces.length > 1 && (action === "explain" || action === "visual" || asking) && <div className="chips">{pieces.map((_, i) => <button key={i} aria-pressed={at === i} onClick={() => { setAt(i); if (asking) onAsk?.(pieces[i]); }}>{t.section} {i + 1}</button>)}</div>}
