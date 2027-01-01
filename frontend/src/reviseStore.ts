@@ -9,7 +9,7 @@ export function loadWords(): Word[] {
   } catch { return []; }
 }
 export function saveWords(list: Word[]): void {
-  try { localStorage.setItem(KEY, JSON.stringify(list)); } catch { /* storage blocked: list lasts for this visit */ }
+  try { localStorage.setItem(KEY, JSON.stringify(list)); window.dispatchEvent(new Event("bodhi:words")); } catch { /* storage blocked: list lasts for this visit */ }
 }
 export function addWord(term: string, meaning: string): void {
   saveWords([{ term, meaning, done: false }, ...loadWords().filter((w) => w.term.toLowerCase() !== term.toLowerCase())]);

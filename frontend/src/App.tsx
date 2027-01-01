@@ -6,6 +6,7 @@ import Listen from "./Listen";
 import Pictures from "./Pictures";
 import { useEffect, useReducer, useRef, useState } from "react";
 import * as api from "./api";
+import { useCloud } from "./cloud";
 import { applySettings, loadSettings, saveSettings, type A11ySettings } from "./a11y";
 import { chatTitle, reflow } from "./text";
 import Notes from "./Notes";
@@ -74,6 +75,9 @@ export default function App() {
   const durations = useRef<Record<string, number>>({});
   const shownAt = useRef(0);
 
+  const cloud = useCloud(chats, setChats, settings, (s) => change(s));
+  const googleName = cloud.user?.user_metadata?.full_name?.split(" ")[0] ?? "";
+  useEffect(() => { if (googleName) setName((n) => n || googleName); }, [googleName, session]);
   useEffect(() => applySettings(settings), [settings]);
   useEffect(() => { document.documentElement.lang = lang; }, [lang]);
   useEffect(() => { end.current?.scrollIntoView?.({ block: "end" }); }, [flow.step, busy, error]);
@@ -120,6 +124,7 @@ export default function App() {
   const remove = () => run(async () => {
     await queue.current;
     await api.deleteMyData(session);
+    await cloud.deleteAccount();
     await clearBooks().catch(() => {});
     setTabs([]);
     try { localStorage.removeItem(KEY); } catch { /* nothing stored */ }
@@ -127,6 +132,9 @@ export default function App() {
     setSession(sessionId()); setName(""); setConfirming(false); setDraft(""); setAnswers({}); setAdult(false); setKeep(false); setChats([]); setPick(""); setChatBook(undefined); setNoteText(""); setReadText(""); setNamed(false); setTool("chat"); setTabs([]);
     dispatch({ type: "deleted" });
   });
+
+  // the next person on a shared computer must not see this student's work
+  const signOut = () => { restart(); setName(""); setNamed(false); setNoteText(""); setReadText(""); setTool("chat"); setTabs([]); cloud.signOut(); };
 
   const stage: Stage | null = flow.step === "question_en" ? "en" : flow.step === "question_hi" ? "hi" : flow.step === "retry" ? "retry" : null;
   const report = (type: EventType) => () => log(type, { question_id: flow.questionId });
@@ -157,7 +165,7 @@ export default function App() {
   const passage = flow.passage || pending;
   const long = passage.length > 300;
   const narrowClose = () => { if (window.innerWidth <= 736) setSide(false); };
-  const open = (c: Chat) => { setTool("chat"); dispatch({ type: "open", flow: c.flow }); setAnswers(c.answers); setDraft(""); setSent([]); setError(""); setFull(false); setPick(""); setChatBook(undefined); narrowClose(); };
+  const open = (c: Chat) => { setTool("chat"); dispatch({ type: "open", flow: { ...c.flow, storeAnswers: flow.storeAnswers } }); setAnswers(c.answers); setDraft(""); setSent([]); setError(""); setFull(false); setPick(""); setChatBook(undefined); narrowClose(); };
   const title = flow.pair ? chatTitle(flow.pair.key_terms_en) : "";
   const list = (label: string, pinned: boolean) => {
     const items = chats.filter((c) => c.pinned === pinned && chatTitle(c.flow.pair!.key_terms_en).toLowerCase().includes((query ?? "").toLowerCase()));
@@ -234,11 +242,15 @@ export default function App() {
               <button onClick={() => openTab("revise")}>{icon("M6 3h12v18l-6-4-6 4z")}{t.revise}</button>
               {confirming ? (
                 <div className="sub">
-                  <p>{t.delQ}</p>
+                  <p>{cloud.user ? t.delAccountQ : t.delQ}</p>
                   <button className="danger" disabled={busy} onClick={remove}>{t.yes}</button>
                   <button onClick={() => setConfirming(false)}>{t.no}</button>
                 </div>
               ) : <button disabled={busy} onClick={() => setConfirming(true)}>{icon("M5 7h14M10 4h4M7 7l1 13h8l1-13")}{t.del}</button>}
+              {cloud.enabled && (cloud.user
+                ? <button disabled={busy} onClick={signOut}>{icon("M10 4H5v16h5M15 8l4 4-4 4M19 12H9")}{t.signOut}</button>
+                : <><button disabled={busy} onClick={cloud.signIn}>{icon("M12 4a4 4 0 100 8 4 4 0 000-8zM4 21c0-4 4-6 8-6s8 2 8 6")}{t.signIn}</button><p className="hint">{t.signInNote}</p></>)}
+              {cloud.failed && <p className="error" role="alert">{t.syncFail}</p>}
             </nav>
             <div className="history">
               {chats.some((c) => c.pinned) && list(t.pinned, true)}
@@ -247,7 +259,7 @@ export default function App() {
             {name.trim() && (
               <div className="user">
                 <i aria-hidden="true">{name.trim().slice(0, 2).toUpperCase()}</i>
-                <span>{name.trim()}<small>{t.student}</small></span>
+                <span>{name.trim()}<small>{cloud.user?.email ?? t.student}</small></span>
               </div>
             )}
           </aside>
@@ -398,7 +410,7 @@ export default function App() {
         <div className="overlay">
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="ct">
             <div className="modal-head"><h2 id="ct">{t.hiName} {name.trim()}, {t.consentTitle}</h2>{picker}</div>
-            <p>{t.consent}</p>
+            <p>{t.consent}</p>{cloud.enabled && <p>{t.signInNote}</p>}
             <label><input type="checkbox" checked={adult} onChange={(e) => setAdult(e.target.checked)} />{t.adult}</label>
             <label><input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} />{t.keep}</label>
             <button className="primary" disabled={!adult} onClick={() => { log("consent", { store_answers: keep }, ""); dispatch({ type: "consented", storeAnswers: keep }); }}>{t.go}</button>
