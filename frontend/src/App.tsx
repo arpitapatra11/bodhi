@@ -11,6 +11,7 @@ import { Saved } from "./saved";
 import { applySettings, loadSettings, saveSettings, type A11ySettings } from "./a11y";
 import { chatTitle, isQuestion, reflow } from "./text";
 import OpenChat, { type Talked } from "./OpenChat";
+import LangMenu from "./LangMenu";
 import Notes from "./Notes";
 import CopyButton from "./CopyButton";
 import TextParts from "./TextParts";
@@ -26,9 +27,14 @@ import type { EventType, Stage } from "./types";
 // a chat is either a checked passage (flow) or something typed or attached (talk)
 type Talk = Talked & { text: string; asked: boolean };
 type Chat = { id: string; flow?: Flow; answers?: Partial<Record<Stage, string>>; talk?: Talk; book?: { id: string; name: string }; saved?: Record<string, unknown>; pinned: boolean };
-const CHATS = "bodhi.chats"; // kept in this tab only: survives a reload, gone when the tab closes
-function tabChats(): Chat[] {
-  try { const list = JSON.parse(sessionStorage.getItem(CHATS) ?? "[]"); return Array.isArray(list) ? list : []; } catch { return []; }
+const CHATS = "bodhi.chats"; // kept in this browser until sign out or delete
+const PROFILE = "bodhi.profile"; // name and consent choice, so the welcome screens show only once
+function profile(): { name: string; storeAnswers: boolean } | null {
+  try { const p = JSON.parse(localStorage.getItem(PROFILE) ?? "null"); return typeof p?.name === "string" && p.name ? p : null; } catch { return null; }
+}
+const forgetProfile = () => { try { localStorage.removeItem(PROFILE); } catch { /* nothing stored */ } };
+function savedChats(): Chat[] {
+  try { const list = JSON.parse(localStorage.getItem(CHATS) ?? "[]"); return Array.isArray(list) ? list : []; } catch { return []; }
 }
 const OPEN = "bodhi.open"; // only the id of the chat on screen, so a signed-in student returns to it
 const titleOf = (c: Chat) => c.book ? c.book.name : c.talk ? c.talk.text.slice(0, 40) : chatTitle(c.flow!.pair!.key_terms_en);
@@ -44,9 +50,12 @@ function sessionId(): string {
 type Tab = "chat" | "notes" | "reader" | "revise" | "books";
 
 export default function App() {
-  const [flow, dispatch] = useReducer(reduce, initialFlow);
+  const [flow, dispatch] = useReducer(reduce, initialFlow, (first): Flow => {
+    const p = profile();
+    return p ? { ...first, step: "start", storeAnswers: !!p.storeAnswers } : first;
+  });
   const [session, setSession] = useState(sessionId);
-  const [name, setName] = useState("");
+  const [name, setName] = useState(() => profile()?.name ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState(false);
@@ -55,8 +64,8 @@ export default function App() {
   const [draft, setDraft] = useState("");
   const [answers, setAnswers] = useState<Partial<Record<Stage, string>>>({});
   const [sent, setSent] = useState<string[]>([]);
-  const [chats, setChats] = useState(tabChats);
-  useEffect(() => { try { sessionStorage.setItem(CHATS, JSON.stringify(fit(chats))); } catch { /* storage blocked or full */ } }, [chats]);
+  const [chats, setChats] = useState(savedChats);
+  useEffect(() => { try { localStorage.setItem(CHATS, JSON.stringify(fit(chats))); } catch { /* storage blocked or full */ } }, [chats]);
   const [side, setSide] = useState(() => window.innerWidth > 736);
   const [query, setQuery] = useState<string | null>(null);
   const [pending, setPending] = useState("");
@@ -64,7 +73,7 @@ export default function App() {
   const [full, setFull] = useState(false);
   const [menu, setMenu] = useState(false);
   const [soon, setSoon] = useState(false);
-  const [named, setNamed] = useState(false);
+  const [named, setNamed] = useState(() => !!profile());
   const [adult, setAdult] = useState(false);
   const [keep, setKeep] = useState(false);
   const [tool, setTool] = useState<Tab>("chat");
@@ -91,6 +100,9 @@ export default function App() {
   const cloud = useCloud(chats, setChats, settings, (s) => change(s));
   const googleName = cloud.user?.user_metadata?.full_name?.split(" ")[0] ?? "";
   useEffect(() => { if (googleName) setName((n) => n || googleName); }, [googleName, session]);
+  useEffect(() => {
+    if (flow.step !== "consent" && name.trim()) try { localStorage.setItem(PROFILE, JSON.stringify({ name: name.trim(), storeAnswers: flow.storeAnswers })); } catch { /* storage blocked */ }
+  }, [flow.step, flow.storeAnswers, name]);
   useEffect(() => applySettings(settings), [settings]);
   useEffect(() => { document.documentElement.lang = lang; }, [lang]);
   useEffect(() => { end.current?.scrollIntoView?.({ block: "end" }); }, [flow.step, busy, error]);
@@ -141,13 +153,14 @@ export default function App() {
     await clearBooks().catch(() => {});
     setTabs([]);
     try { localStorage.removeItem(KEY); } catch { /* nothing stored */ }
+    forgetProfile();
     clearWords();
     setSession(sessionId()); setName(""); setConfirming(false); setDraft(""); setAnswers({}); setAdult(false); setKeep(false); setChats([]); setPick(""); setQuestion(""); setTalkId(""); setChatBook(undefined); setNoteText(""); setReadText(""); setNamed(false); setTool("chat"); setTabs([]);
     dispatch({ type: "deleted" });
   });
 
   // the next person on a shared computer must not see this student's work
-  const signOut = () => { restart(); setName(""); setNamed(false); setNoteText(""); setReadText(""); setTool("chat"); setTabs([]); cloud.signOut(); };
+  const signOut = () => { restart(); forgetProfile(); dispatch({ type: "deleted" }); setAdult(false); setKeep(false); setName(""); setNamed(false); setNoteText(""); setReadText(""); setTool("chat"); setTabs([]); cloud.signOut(); };
 
   const stage: Stage | null = flow.step === "question_en" ? "en" : flow.step === "question_hi" ? "hi" : flow.step === "retry" ? "retry" : null;
   const report = (type: EventType) => () => log(type, { question_id: flow.questionId });
@@ -257,12 +270,7 @@ export default function App() {
     } catch { setError(t.fileFail); }
     setReading(false);
   };
-  const picker = (
-    <select aria-label={t.language} value={lang} onChange={(e) => setLang(e.target.value as Lang)}>
-      <option value="en">English</option>
-      <option value="hi">हिन्दी</option>
-    </select>
-  );
+  const picker = <LangMenu label={t.language} lang={lang} onChange={setLang} />;
   // whole tenths, so repeated steps do not drift to 0.7999999
   const resize = (d: number) => change({ ...settings, textScale: Math.round(settings.textScale * 10 + d) / 10 });
   const me = (text?: string) => text && <div className="me">{text}</div>;
@@ -308,7 +316,7 @@ export default function App() {
             {name.trim() && (
               <div className="user">
                 <i aria-hidden="true">{name.trim().slice(0, 2).toUpperCase()}</i>
-                <span>{name.trim()}<small>{cloud.user?.email ?? t.student}</small></span>
+                <span>{name.trim()}</span>
               </div>
             )}
           </aside>

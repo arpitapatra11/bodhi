@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import * as api from "./api";
 import { Book, chunk, listBooks, openPdf, removeBook, saveBook } from "./bookStore";
 import CopyButton from "./CopyButton";
@@ -9,6 +9,7 @@ type Pdf = Awaited<ReturnType<typeof openPdf>>;
 const MAX_PAGES = 40;
 
 export default function Books({ session, t }: { session: string; t: (typeof strings)[Lang] }) {
+  const input = useRef<HTMLInputElement>(null);
   const [books, setBooks] = useState<Book[]>([]);
   const [book, setBook] = useState<Book>();
   const [pdf, setPdf] = useState<Pdf>();
@@ -60,7 +61,13 @@ export default function Books({ session, t }: { session: string; t: (typeof stri
     <section className="sheet" aria-label={t.library}>
       <h2>{t.lib}</h2>
       <p className="hint">{t.bookHint}</p>
-      <label>{t.addBook} <input type="file" accept=".pdf" disabled={!!busy} onChange={(e) => { add(e.target.files?.[0]); e.target.value = ""; }} /></label>
+      <input ref={input} type="file" hidden accept=".pdf" onChange={(e) => { add(e.target.files?.[0]); e.target.value = ""; }} />
+      <div className="menu still">
+        <button type="button" disabled={!!busy} onClick={() => input.current?.click()}>
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M20 11l-8.5 8.5a5 5 0 01-7-7L13 4a3.5 3.5 0 015 5l-8.5 8.5a2 2 0 01-3-3L14 7" /></svg>
+          <b>{t.addBook}</b>
+        </button>
+      </div>
       {!books.length && !busy && !error && <p className="hint">{t.emptyLib}</p>}
       {books.map((b) => (
         <div key={b.id} className="chips">

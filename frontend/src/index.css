@@ -20,7 +20,7 @@ main.empty header { margin-bottom:4vh; }
 main.empty .scroll { flex:0 1 auto; overflow:visible; }
 main.empty .dock { margin-bottom:auto; }
 .welcome { text-align:center; }
-.orb { width:11rem; height:11rem; margin:0 auto .5rem; background:url(/tree.svg) center/contain no-repeat; }
+.orb { width:9rem; height:9rem; margin:0 auto .5rem; background:url(/tree.svg) center/contain no-repeat; }
 h1 { font-size:1.9rem; font-weight:500; margin:.25rem 0; }
 h2 { font-size:1.2rem; font-weight:600; margin:0; }
 h2.understood { color:var(--ok); } h2.language_gap, h2.concept_gap { color:var(--primary); }
@@ -151,3 +151,17 @@ header select option { background:var(--surface); }
 .chips.pagepick { align-items:center; }
 .pagepick .hint { font-size:1rem; margin:0; }
 .sheet .pickbook { text-align:left; flex-shrink:0; overflow-wrap:anywhere; }
+
+/* the button previews the font it switches on */
+header .dysmode { font-family:"OpenDyslexic","Poppins",sans-serif; font-size:.85rem; white-space:nowrap; }
+
+/* less air between the greeting and the box */
+main.empty .welcome h1 { margin-bottom:0; }
+main.empty .column { padding-bottom:0; }
+/* language picker: same look as the add menu */
+.lang { position:relative; }
+.lang > button { display:flex; align-items:center; gap:.6rem; white-space:nowrap; }
+header .lang > button { border:0; background:transparent; color:var(--text); }
+.lang .menu { top:calc(100% + .4rem); bottom:auto; left:auto; right:0; width:max-content; min-width:10rem; z-index:3; text-align:left; }
+.lang .menu button[aria-pressed="true"] { background:var(--line); color:var(--text); }
+.menu.still { position:static; }

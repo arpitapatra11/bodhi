@@ -86,7 +86,7 @@ it("keeps generated notes across chats and a guest's reload, without asking the 
   expect(screen.getByText("My notes")).toBeTruthy();
   first.unmount();
   render(<App />);
-  enter();
+  expect(screen.queryByLabelText(/first name/i)).toBeNull(); // welcome screens show once
   expect(await screen.findByText("My notes")).toBeTruthy();
   expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/api/study"))).toHaveLength(1);
 });
