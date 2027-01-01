@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Book, openPdf, pageParts, type Part } from "./bookStore";
 import StudyPanel from "./StudyPanel";
+import { useSaved } from "./saved";
 import type { Reply } from "./Sentences";
 import type { strings, Lang } from "./i18n";
 
@@ -10,9 +11,9 @@ const MAX_PAGES = 40;
 // a PDF attached in the chat: choose pages, then the usual study options for just those pages
 export default function ChatBook({ book, session, t, onReply, onAsk }: { book: Book; session: string; t: (typeof strings)[Lang]; onReply: (r: Reply | null) => void; onAsk: (text: string) => void }) {
   const [pdf, setPdf] = useState<Pdf>();
-  const [range, setRange] = useState({ from: 1, to: 1 });
+  const [range, setRange] = useSaved("range", { from: 0, to: 0 }); // 0 until the student or the PDF sets it
   const [read, setRead] = useState<{ key: string; parts: Part[] }>();
-  const [part, setPart] = useState(0);
+  const [part, setPart] = useSaved("bookPart", 0);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -21,7 +22,7 @@ export default function ChatBook({ book, session, t, onReply, onAsk }: { book: B
     openPdf(book.file).then((p) => {
       if (!live) return void p.close();
       opened = p;
-      setPdf(p); setRange({ from: 1, to: p.pages <= MAX_PAGES ? p.pages : 5 });
+      setPdf(p); setRange((r) => (r.from ? r : { from: 1, to: p.pages <= MAX_PAGES ? p.pages : 5 }));
     }, () => live && setError(t.bookFail));
     return () => { live = false; opened?.close(); };
   }, [book.id]);
@@ -33,7 +34,7 @@ export default function ChatBook({ book, session, t, onReply, onAsk }: { book: B
     let live = true;
     // a short wait, so half-typed page numbers are not read
     const id = setTimeout(() => Promise.all(Array.from({ length: range.to - range.from + 1 }, (_, i) => pdf!.text(range.from + i, range.from + i))).then(
-      (texts) => { if (live) { setRead({ key, parts: pageParts(texts, range.from) }); setPart(0); setError(""); } },
+      (texts) => { if (live) { const parts = pageParts(texts, range.from); setRead({ key, parts }); setPart((n) => (n < parts.length ? n : 0)); setError(""); } },
       () => live && setError(t.bookFail)), 500);
     return () => { live = false; clearTimeout(id); };
   }, [pdf, key]);

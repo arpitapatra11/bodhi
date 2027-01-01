@@ -1,6 +1,7 @@
 import Listen from "./Listen";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as api from "./api";
+import { textId, useSaved } from "./saved";
 import { sentences } from "./text";
 import { addWord } from "./reviseStore";
 import type { strings, Lang } from "./i18n";
@@ -11,11 +12,12 @@ type Turn = { me: string; out: api.Tutor; action: api.TutorAction; style: api.St
 const styles: [api.Style, string][] = [["hinglish", "Hinglish"], ["en", "Simple English"], ["hi", "हिन्दी"]];
 
 export default function Sentences({ passage, session, t, onReply }: { passage: string; session: string; t: (typeof strings)[Lang]; onReply: (r: Reply | null) => void }) {
-  const [list, setList] = useState(() => sentences(passage));
-  const [at, setAt] = useState(0);
-  const [style, setStyle] = useState<api.Style>("hinglish");
+  const id = textId(passage);
+  const [list, setList] = useSaved("list:" + id, () => sentences(passage));
+  const [at, setAt] = useSaved("at:" + id, 0);
+  const [style, setStyle] = useSaved<api.Style>("style:" + id, "hinglish");
   const [mode, setMode] = useState<"ask" | "express" | null>(null);
-  const [turns, setTurns] = useState<Turn[]>([]);
+  const [turns, setTurns] = useSaved<Turn[]>("turns:" + id, []);
   const [state, setState] = useState<"" | "busy" | "failed">("");
   const sentence = list[at] ?? "";
   const [reported, setReported] = useState<string[]>([]);

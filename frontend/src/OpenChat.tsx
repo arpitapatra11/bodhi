@@ -9,9 +9,11 @@ import type { strings, Lang } from "./i18n";
 const styles: [api.Style, string][] = [["en", "English"], ["hi", "हिन्दी"], ["hinglish", "Hinglish"]];
 
 // open questions: pick a language once, then keep asking from the composer
-export default function OpenChat({ question, session, t, onReply }: { question: string; session: string; t: (typeof strings)[Lang]; onReply: (r: Reply | null) => void }) {
-  const [style, setStyle] = useState<api.Style>();
-  const [turns, setTurns] = useState<{ q: string; a: string }[]>([]);
+export type Talked = { style?: api.Style; turns: { q: string; a: string }[] };
+
+export default function OpenChat({ question, saved, onSave, session, t, onReply }: { question: string; saved?: Talked; onSave: (x: Talked) => void; session: string; t: (typeof strings)[Lang]; onReply: (r: Reply | null) => void }) {
+  const [style, setStyle] = useState(saved?.style);
+  const [turns, setTurns] = useState(saved?.turns ?? []);
   const [pending, setPending] = useState("");
   const [failed, setFailed] = useState(false);
   const busy = useRef(false);
@@ -33,6 +35,7 @@ export default function OpenChat({ question, session, t, onReply }: { question: 
   latest.current = ask;
   useEffect(() => { if (style) onReply({ label: t.askAnything, send: (s) => latest.current(s, style) }); }, [style, t]);
   useEffect(() => () => onReply(null), []);
+  useEffect(() => { onSave({ style, turns: turns.slice(-20) }); }, [style, turns]);
   useEffect(() => { end.current?.scrollIntoView?.({ block: "end" }); }, [turns, pending, failed]);
 
   const first = !turns.length;

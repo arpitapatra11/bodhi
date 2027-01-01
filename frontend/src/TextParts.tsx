@@ -1,10 +1,11 @@
-import { useState, type ComponentProps } from "react";
+import { type ComponentProps } from "react";
 import { chunk } from "./bookStore";
 import StudyPanel from "./StudyPanel";
+import { textId, useSaved } from "./saved";
 
 // long text from a Word, text or photo file is studied one part at a time
 export default function TextParts(props: ComponentProps<typeof StudyPanel>) {
-  const [at, setAt] = useState(0);
+  const [at, setAt] = useSaved("part:" + textId(props.text), 0);
   const parts = chunk(props.text);
   return (
     <>

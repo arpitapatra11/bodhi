@@ -13,6 +13,16 @@ export function merge<T>(local: T[], saved: unknown, id: (x: T) => string): T[] 
   return [...local, ...(Array.isArray(saved) ? (saved as T[]) : []).filter((x) => !seen.has(id(x)))];
 }
 
+// the oldest unpinned chats are dropped first, so saving never fails for being too big
+export function fit<C extends { id: string }>(chats: C[], max = 1_500_000): C[] {
+  const out = chats.slice(0, 30);
+  while (out.length > 1 && new TextEncoder().encode(JSON.stringify(out)).length > max) {
+    const old = out.map((c) => !!(c as { pinned?: boolean }).pinned).lastIndexOf(false);
+    out.splice(old > 0 ? old : out.length - 1, 1);
+  }
+  return out;
+}
+
 export function useCloud<C extends { id: string }, S>(
   chats: C[], setChats: (f: (all: C[]) => C[]) => void, settings: S, change: (s: S) => void,
 ) {
@@ -50,7 +60,7 @@ export function useCloud<C extends { id: string }, S>(
     const timer = setTimeout(async () => {
       const { error } = await db.from("user_data").upsert({
         user_id: user.id, updated_at: new Date().toISOString(),
-        data: { chats: chats.slice(0, 30), words: loadWords(), settings },
+        data: { chats: fit(chats), words: loadWords(), settings },
       });
       setFailed(!!error);
     }, 1000);

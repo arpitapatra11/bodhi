@@ -40,3 +40,8 @@ def test_understood_makes_no_model_call(client_with_fake, store):
     body = {"session_id": "s", "passage": PASSAGE, "pair": PAIR, "en_correct": True}
     r = client_with_fake([]).post("/api/explain", json=body)
     assert r.json() == {"verdict": "understood", "explanation": None} and store.list() == []
+
+
+def test_unapproved_formal_hindi_is_never_shown():
+    exp = build_explanation(FakeLLM([OK, VERIFY_OK]), PASSAGE, P, "language_gap", [])
+    assert exp.term_ladder[0].formal_hi == ""

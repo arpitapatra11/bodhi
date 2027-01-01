@@ -6,10 +6,11 @@ import Listen from "./Listen";
 import Pictures from "./Pictures";
 import { useEffect, useReducer, useRef, useState } from "react";
 import * as api from "./api";
-import { useCloud } from "./cloud";
+import { fit, useCloud } from "./cloud";
+import { Saved } from "./saved";
 import { applySettings, loadSettings, saveSettings, type A11ySettings } from "./a11y";
 import { chatTitle, isQuestion, reflow } from "./text";
-import OpenChat from "./OpenChat";
+import OpenChat, { type Talked } from "./OpenChat";
 import Notes from "./Notes";
 import CopyButton from "./CopyButton";
 import TextParts from "./TextParts";
@@ -22,7 +23,15 @@ import { strings, type Lang } from "./i18n";
 import { initialFlow, reduce, type Flow } from "./flow";
 import type { EventType, Stage } from "./types";
 
-type Chat = { id: string; flow: Flow; answers: Partial<Record<Stage, string>>; pinned: boolean };
+// a chat is either a checked passage (flow) or something typed or attached (talk)
+type Talk = Talked & { text: string; asked: boolean };
+type Chat = { id: string; flow?: Flow; answers?: Partial<Record<Stage, string>>; talk?: Talk; book?: { id: string; name: string }; saved?: Record<string, unknown>; pinned: boolean };
+const CHATS = "bodhi.chats"; // kept in this tab only: survives a reload, gone when the tab closes
+function tabChats(): Chat[] {
+  try { const list = JSON.parse(sessionStorage.getItem(CHATS) ?? "[]"); return Array.isArray(list) ? list : []; } catch { return []; }
+}
+const OPEN = "bodhi.open"; // only the id of the chat on screen, so a signed-in student returns to it
+const titleOf = (c: Chat) => c.book ? c.book.name : c.talk ? c.talk.text.slice(0, 40) : chatTitle(c.flow!.pair!.key_terms_en);
 const KEY = "bodhi.session";
 function sessionId(): string {
   try {
@@ -46,8 +55,8 @@ export default function App() {
   const [draft, setDraft] = useState("");
   const [answers, setAnswers] = useState<Partial<Record<Stage, string>>>({});
   const [sent, setSent] = useState<string[]>([]);
-  // shortcut: chats live only until the page is closed; persisting them needs consent copy for on-device storage
-  const [chats, setChats] = useState<Chat[]>([]);
+  const [chats, setChats] = useState(tabChats);
+  useEffect(() => { try { sessionStorage.setItem(CHATS, JSON.stringify(fit(chats))); } catch { /* storage blocked or full */ } }, [chats]);
   const [side, setSide] = useState(() => window.innerWidth > 736);
   const [query, setQuery] = useState<string | null>(null);
   const [pending, setPending] = useState("");
@@ -62,6 +71,8 @@ export default function App() {
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [pick, setPick] = useState("");
   const [question, setQuestion] = useState("");
+  const [talkId, setTalkId] = useState("");
+  const restored = useRef(false);
   const [reply, setReply] = useState<Reply | null>(null);
   const [noteText, setNoteText] = useState("");
   const [readText, setReadText] = useState("");
@@ -131,7 +142,7 @@ export default function App() {
     setTabs([]);
     try { localStorage.removeItem(KEY); } catch { /* nothing stored */ }
     clearWords();
-    setSession(sessionId()); setName(""); setConfirming(false); setDraft(""); setAnswers({}); setAdult(false); setKeep(false); setChats([]); setPick(""); setQuestion(""); setChatBook(undefined); setNoteText(""); setReadText(""); setNamed(false); setTool("chat"); setTabs([]);
+    setSession(sessionId()); setName(""); setConfirming(false); setDraft(""); setAnswers({}); setAdult(false); setKeep(false); setChats([]); setPick(""); setQuestion(""); setTalkId(""); setChatBook(undefined); setNoteText(""); setReadText(""); setNamed(false); setTool("chat"); setTabs([]);
     dispatch({ type: "deleted" });
   });
 
@@ -157,7 +168,19 @@ export default function App() {
       : [{ id: flow.questionId, flow, answers, pinned: false }, ...all]);
   }, [flow, answers]);
 
-  const restart = () => { dispatch({ type: "restart" }); setDraft(""); setAnswers({}); setSent([]); setError(""); setPick(""); setQuestion(""); setChatBook(undefined); };
+  // shortcut: a long attached file is saved cut to 20000 characters, to stay under the account's size limit
+  const remember = (text: string, asked: boolean) => {
+    const id = crypto.randomUUID();
+    setTalkId(id);
+    setChats((all) => [{ id, talk: { text: text.slice(0, 20000), asked, turns: [] }, pinned: false }, ...all]);
+  };
+  const saveTalk = (done: Talked) => setChats((all) => all.map((c) => (c.id === talkId && c.talk ? { ...c, talk: { ...c.talk, ...done } } : c)));
+  const showBook = (book: Book) => {
+    const id = chats.find((c) => c.book?.id === book.id)?.id ?? crypto.randomUUID();
+    setPick(""); setQuestion(""); setTalkId(id); setReply(null); setError(""); setChatBook(book);
+    setChats((all) => (all.some((c) => c.id === id) ? all : [{ id, book: { id: book.id, name: book.name }, pinned: false }, ...all]));
+  };
+  const restart = () => { try { localStorage.removeItem(OPEN); } catch { /* nothing stored */ } dispatch({ type: "restart" }); setDraft(""); setAnswers({}); setSent([]); setError(""); setPick(""); setQuestion(""); setTalkId(""); setChatBook(undefined); };
   const starting = flow.step === "start" || flow.step === "consent";
   const tooLong = starting && draft.length > 4000;
   const ready = !busy && !tooLong && !!draft.trim() && (starting ? !!name.trim() : !!stage);
@@ -167,16 +190,40 @@ export default function App() {
   const passage = flow.passage || pending;
   const long = passage.length > 300;
   const narrowClose = () => { if (window.innerWidth <= 736) setSide(false); };
-  const open = (c: Chat) => { setTool("chat"); dispatch({ type: "open", flow: { ...c.flow, storeAnswers: flow.storeAnswers } }); setAnswers(c.answers); setDraft(""); setSent([]); setError(""); setFull(false); setPick(""); setQuestion(""); setChatBook(undefined); narrowClose(); };
+  const open = (c: Chat) => {
+    setTool("chat"); setDraft(""); setSent([]); setError(""); setFull(false); setChatBook(undefined); narrowClose();
+    dispatch(c.flow ? { type: "open", flow: { ...c.flow, storeAnswers: flow.storeAnswers } } : { type: "restart" });
+    setAnswers(c.answers ?? {});
+    setPick(c.talk && !c.talk.asked ? c.talk.text : ""); setQuestion(c.talk?.asked ? c.talk.text : ""); setTalkId(c.flow ? "" : c.id);
+    if (c.book) listBooks().then((books) => {
+      const book = books.find((b) => b.id === c.book!.id);
+      if (book) setChatBook(book); else setError(t.bookGone);
+    }, () => setError(t.noStore));
+  };
+  const current = talkId || (flow.pair ? flow.questionId : "");
+  const saved = {
+    data: chats.find((c) => c.id === current)?.saved ?? {},
+    set: (key: string, value: unknown) => setChats((all) => all.map((c) => (c.id === current ? { ...c, saved: { ...c.saved, [key]: value } } : c))),
+  };
+  useEffect(() => { if (current) try { localStorage.setItem(OPEN, current); } catch { /* storage blocked */ } }, [current]);
+  // after a reload the last chat reopens, once consent is given again
+  useEffect(() => {
+    if (restored.current || flow.step === "consent" || !chats.length) return;
+    restored.current = true;
+    let last = null;
+    try { last = localStorage.getItem(OPEN); } catch { /* storage blocked */ }
+    const chat = chats.find((c) => c.id === last);
+    if (chat && !current) open(chat);
+  }, [flow.step, chats]);
   const title = flow.pair ? chatTitle(flow.pair.key_terms_en) : "";
   const list = (label: string, pinned: boolean) => {
-    const items = chats.filter((c) => c.pinned === pinned && chatTitle(c.flow.pair!.key_terms_en).toLowerCase().includes((query ?? "").toLowerCase()));
+    const items = chats.filter((c) => c.pinned === pinned && titleOf(c).toLowerCase().includes((query ?? "").toLowerCase()));
     return (
       <>
         <h3>{label}</h3>
         {items.map((c) => (
-          <div key={c.id} className={c.id === flow.questionId ? "chat on" : "chat"}>
-            <button disabled={busy} onClick={() => open(c)}>{chatTitle(c.flow.pair!.key_terms_en)}</button>
+          <div key={c.id} className={c.id === current ? "chat on" : "chat"}>
+            <button disabled={busy} onClick={() => open(c)}>{titleOf(c)}</button>
             <button className="pin" aria-label={pinned ? t.unpin : t.pin} title={pinned ? t.unpin : t.pin} onClick={() => setChats(chats.map((x) => (x.id === c.id ? { ...x, pinned: !pinned } : x)))}>{pinned ? "★" : "☆"}</button>
           </div>
         ))}
@@ -185,7 +232,7 @@ export default function App() {
     );
   };
   const box = reply?.label ?? (starting ? t.passage : t.answer);
-  const send = () => { if (!ready) return; if (!starting) submit(stage!, draft); else if (reply) { const text = draft; reply.send(text).then((ok) => ok && setDraft((d) => (d === text ? "" : d))); } else { setChatBook(undefined); const asked = isQuestion(draft); setPick(asked ? "" : draft.trim()); setQuestion(asked ? draft.trim() : ""); setFull(false); setDraft(""); setError(""); } };
+  const send = () => { if (!ready) return; if (!starting) submit(stage!, draft); else if (reply) { const text = draft; reply.send(text).then((ok) => ok && setDraft((d) => (d === text ? "" : d))); } else { setChatBook(undefined); const asked = isQuestion(draft); setPick(asked ? "" : draft.trim()); setQuestion(asked ? draft.trim() : ""); remember(draft.trim(), asked); setFull(false); setDraft(""); setError(""); } };
 
   // the chat stays mounted while hidden, so switching tabs loses nothing
   const openTab = (x: Tab) => { setTool(x); if (x !== "chat" && !tabs.includes(x)) setTabs([...tabs, x]); narrowClose(); };
@@ -198,7 +245,7 @@ export default function App() {
     if (/\.pdf$/i.test(file.name)) {
       const known = (await listBooks().catch(() => [])).find((b) => b.name === file.name && b.file.size === file.size);
       const book: Book = known ?? { id: crypto.randomUUID(), name: file.name, file, notes: {} };
-      setPick(""); setQuestion(""); setReply(null); setChatBook(book);
+      showBook(book);
       if (!known) await saveBook(book).then(() => setShelf((n) => n + 1), () => setError(t.noStore));
       return;
     }
@@ -206,7 +253,7 @@ export default function App() {
     setReading(true);
     try {
       const { text } = await api.extract(session, file);
-      setChatBook(undefined); setReply(null); setFull(false); setPick(reflow(text)); setQuestion("");
+      setChatBook(undefined); setReply(null); setFull(false); setPick(reflow(text)); setQuestion(""); remember(reflow(text), false);
     } catch { setError(t.fileFail); }
     setReading(false);
   };
@@ -301,16 +348,16 @@ export default function App() {
                   <h1>{t.ask}</h1>
                 </div>
               ) : chatBook && starting && !pending ? (
-                <ChatBook key={chatBook.id} book={chatBook} session={session} t={t} onReply={setReply} onAsk={(text) => start(name.trim(), text)} />
+                <Saved.Provider key={current} value={saved}><ChatBook key={chatBook.id} book={chatBook} session={session} t={t} onReply={setReply} onAsk={(text) => start(name.trim(), text)} /></Saved.Provider>
               ) : question && starting && !pending ? (
-                <OpenChat key={question} question={question} session={session} t={t} onReply={setReply} />
+                <Saved.Provider key={current} value={saved}><OpenChat key={talkId} question={question} saved={chats.find((c) => c.id === talkId)?.talk} onSave={saveTalk} session={session} t={t} onReply={setReply} /></Saved.Provider>
               ) : pick && starting && !pending ? (
                 <>
                   <div className="me">
                     {pick.length > 300 && !full ? pick.slice(0, 300).trimEnd() + "…" : pick}
                     {pick.length > 300 && <button className="more" aria-expanded={full} onClick={() => setFull(!full)}>{full ? t.less + " ˄" : t.more + " ˅"}</button>}
                   </div>
-                  <TextParts key={pick} text={pick} session={session} t={t} onReply={setReply} onAsk={(text) => start(name.trim(), text)} />
+                  <Saved.Provider key={current} value={saved}><TextParts key={pick} text={pick} session={session} t={t} onReply={setReply} onAsk={(text) => start(name.trim(), text)} /></Saved.Provider>
                 </>
               ) : (
                 <>
@@ -331,12 +378,12 @@ export default function App() {
                           {ex.needs_review && <p className="unsure" role="note">{t.unsure}</p>}
                           <p className="pre">{ex.text_hinglish}</p>
                           <Listen text={ex.text_hinglish} t={t} />
-                          <Pictures key={flow.questionId} text={flow.passage} session={session} />
+                          <Saved.Provider key={current} value={saved}><Pictures key={flow.questionId} text={flow.passage} session={session} /></Saved.Provider>
                           {ex.term_ladder.map((x) => (
                             <dl key={x.term_en}>
                               <dt>English</dt><dd><strong>{x.term_en}</strong></dd>
                               <dt>{t.everyday}</dt><dd lang="hi">{x.everyday_hi}</dd>
-                              <dt>{t.formal}</dt><dd lang="hi">{x.formal_hi}</dd>
+                              {x.formal_hi && <><dt>{t.formal}</dt><dd lang="hi">{x.formal_hi}</dd></>}
                             </dl>
                           ))}
                           <p className="hint">{t.source}</p>
@@ -400,7 +447,7 @@ export default function App() {
           </div>
         </main>
       </div>
-      {picking && <PickBook t={t} onClose={() => setPicking(false)} onPick={(b) => { setPicking(false); setPick(""); setQuestion(""); setReply(null); setError(""); setChatBook(b); }} />}
+      {picking && <PickBook t={t} onClose={() => setPicking(false)} onPick={(b) => { setPicking(false); showBook(b); }} />}
       {flow.step === "consent" && !named && (
         <div className="overlay">
           <form className="modal" role="dialog" aria-modal="true" aria-labelledby="nt" onSubmit={(e) => { e.preventDefault(); if (name.trim()) setNamed(true); }}>
@@ -414,7 +461,7 @@ export default function App() {
         <div className="overlay">
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="ct">
             <div className="modal-head"><h2 id="ct">{t.hiName} {name.trim()}, {t.consentTitle}</h2>{picker}</div>
-            <p>{t.consent}</p>{cloud.enabled && <p>{t.signInNote}</p>}
+            <p>{t.consent}</p>{!cloud.user && <p>{t.tabNote}</p>}{cloud.enabled && <p>{t.signInNote}</p>}
             <label><input type="checkbox" checked={adult} onChange={(e) => setAdult(e.target.checked)} />{t.adult}</label>
             <label><input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} />{t.keep}</label>
             <button className="primary" disabled={!adult} onClick={() => { log("consent", { store_answers: keep }, ""); dispatch({ type: "consented", storeAnswers: keep }); }}>{t.go}</button>

@@ -11,7 +11,7 @@ from app.prompts import explain_prompt, verify_prompt
 class TermEntry(BaseModel):
     term_en: Text
     everyday_hi: Text
-    formal_hi: Text
+    formal_hi: str = ""  # only ever the teacher's
 
 
 class Explanation(BaseModel):
@@ -57,8 +57,10 @@ def build_explanation(llm: LLMClient, passage: str, pair: QuestionPair, verdict:
                     continue
                 if e := teacher.get(t.term_en.lower()):  # teacher's Hindi wins over the model's
                     t = TermEntry(term_en=t.term_en, everyday_hi=e.everyday_hi, formal_hi=e.formal_hi)
+                else:
+                    t.formal_hi = ""
                 ladder.append(t)
-        hindi = "\n".join([draft.text_hinglish, *(f"{t.term_en}: {t.everyday_hi} ({t.formal_hi})" for t in ladder)])
+        hindi = "\n".join([draft.text_hinglish, *(f"{t.term_en}: {t.everyday_hi} {t.formal_hi}".strip() for t in ladder)])
         ok = (
             verify_hindi(llm, passage, hindi).ok
             and not draft.unsure

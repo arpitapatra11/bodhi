@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import App from "./App";
 import { isQuestion } from "./text";
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); sessionStorage.clear(); });
 
 it("tells questions from passages", () => {
   for (const q of ["explain ionic equilibrium to me", "ionic equilibrium", "osmosis kya hai", "Why is the sky blue?"]) expect(isQuestion(q)).toBe(true);
@@ -35,4 +35,58 @@ it("answers a question in the chosen language, then takes a follow-up", async ()
   fireEvent.keyDown(box(), { key: "Enter" });
   await screen.findByText("Answer 2");
   expect([sent[1].language, sent[1].history.length]).toEqual(["hinglish", 2]);
+});
+
+it("keeps a chat through the side tabs and lists it under Recents", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/api/chat")
+    ? new Response(JSON.stringify({ text: "Saved answer" })) : new Response(null, { status: 204 })));
+  render(<App />);
+  fireEvent.change(screen.getByLabelText(/first name/i), { target: { value: "Asha" } });
+  const click = (name: string | RegExp) => fireEvent.click(screen.getAllByRole("button", { name })[0]);
+  click("Next");
+  screen.getAllByRole("checkbox").forEach((c) => fireEvent.click(c));
+  click("Continue");
+  const box = screen.getByRole("textbox", { name: /passage/i });
+  fireEvent.change(box, { target: { value: "explain osmosis" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  click("English");
+  await screen.findByText("Saved answer");
+  click("Dyslexic reader");
+  click("Chat");
+  expect(screen.getByText("Saved answer")).toBeTruthy();
+  click("New passage");
+  expect(screen.queryByText("Saved answer")).toBeNull();
+  click("explain osmosis");
+  expect(screen.getByText("Saved answer")).toBeTruthy();
+});
+
+it("keeps generated notes across chats and a guest's reload, without asking the model again", async () => {
+  const fetchMock = vi.fn(async (url: string) => url.endsWith("/api/chat") ? new Response(JSON.stringify({ text: "Saved answer" }))
+    : url.endsWith("/api/study") ? new Response(JSON.stringify({ text: "My notes", questions: [] })) : new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const click = (name: string) => fireEvent.click(screen.getAllByRole("button", { name }).at(-1)!);
+  const enter = () => {
+    fireEvent.change(screen.getByLabelText(/first name/i), { target: { value: "Asha" } });
+    click("Next");
+    screen.getAllByRole("checkbox").forEach((c) => fireEvent.click(c));
+    click("Continue");
+  };
+  const first = render(<App />);
+  enter();
+  const box = screen.getByRole("textbox", { name: /passage/i });
+  fireEvent.change(box, { target: { value: "explain osmosis" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  click("English");
+  await screen.findByText("Saved answer");
+  click("Make Notes"); // the one under the answer
+  click("English");
+  await screen.findByText("My notes");
+  click("New passage");
+  click("explain osmosis");
+  expect(screen.getByText("My notes")).toBeTruthy();
+  first.unmount();
+  render(<App />);
+  enter();
+  expect(await screen.findByText("My notes")).toBeTruthy();
+  expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/api/study"))).toHaveLength(1);
 });

@@ -11,7 +11,7 @@ import { FORBIDDEN_PHRASES, verdictCopy } from "./copy";
 import { initialFlow, reduce, type Flow, type FlowEvent } from "./flow";
 import type { Verdict } from "./types";
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); sessionStorage.clear(); });
 
 const PAIR = { question_en: "Why?", question_hi: "क्यों?", answer_key: "k", key_terms_en: ["inertia"], source_line: "Inertia line." };
 const run = (events: FlowEvent[]) => events.reduce(reduce, initialFlow);

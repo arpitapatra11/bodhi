@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import * as api from "./api";
+import { textId, useSaved } from "./saved";
 
 export default function Pictures({ text, session, auto }: { text: string; session: string; auto?: boolean }) {
-  const [list, setList] = useState<api.Picture[]>([]);
+  const [list, setList] = useSaved<api.Picture[]>("pictures:" + textId(text), []);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const load = async () => {
@@ -15,7 +16,7 @@ export default function Pictures({ text, session, auto }: { text: string; sessio
     setBusy(false);
   };
   const started = useRef(false); // StrictMode runs effects twice; load once
-  useEffect(() => { if (auto && !started.current) { started.current = true; load(); } }, []);
+  useEffect(() => { if (auto && !list.length && !started.current) { started.current = true; load(); } }, []);
   return (
     <div className="bot">
       <button className="copy" disabled={busy} onClick={() => (list.length ? setList([]) : load())}>{list.length ? "Hide pictures" : "Show pictures"}</button>

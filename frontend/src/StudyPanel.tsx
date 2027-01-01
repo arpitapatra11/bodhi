@@ -6,13 +6,14 @@ import CopyButton from "./CopyButton";
 import Sentences, { type Reply } from "./Sentences";
 import { chunk } from "./bookStore";
 import * as api from "./api";
+import { textId, useSaved } from "./saved";
 import type { strings, Lang } from "./i18n";
 
 type T = (typeof strings)[Lang];
 const langs: [api.StudyLang, string][] = [["en", "English"], ["hi", "हिन्दी"], ["hinglish", "Hinglish"]];
 
 function Quiz({ questions, t }: { questions: api.Study["questions"]; t: T }) {
-  const [picked, setPicked] = useState<Record<number, number>>({});
+  const [picked, setPicked] = useSaved<Record<number, number>>("quiz:" + textId(questions[0]?.question ?? ""), {});
   return <>{questions.map((q, i) => (
     <div key={i} className="bot">
       <p>{q.question}</p>
@@ -24,9 +25,10 @@ function Quiz({ questions, t }: { questions: api.Study["questions"]; t: T }) {
 
 // actions, then a language, then the result
 export default function StudyPanel({ text, session, t, only, pick, onAsk, onReply }: { text: string; session: string; t: T; only?: api.Action; pick?: api.Action[]; onAsk?: (text: string) => void; onReply?: (r: Reply | null) => void }) {
-  const [action, setAction] = useState<api.Action | "visual" | undefined>(only);
-  const [out, setOut] = useState<api.Study>();
-  const [length, setLength] = useState<api.Length>("standard");
+  const id = `${only ?? ""}:${textId(text)}`;
+  const [action, setAction] = useSaved<api.Action | "visual" | undefined>("action:" + id, only);
+  const [out, setOut] = useSaved<api.Study | undefined>("out:" + id, undefined);
+  const [length, setLength] = useSaved<api.Length>("length:" + id, "standard");
   const [state, setState] = useState<"" | "busy" | "failed">("");
   const run = async (language: api.StudyLang) => {
     setState("busy"); setOut(undefined);
@@ -38,7 +40,7 @@ export default function StudyPanel({ text, session, t, only, pick, onAsk, onRepl
   const off = state === "busy" || !text.trim() || text.length > 12000;
   // the tutor, pictures and question check take one passage, so long text is offered in sections
   const pieces = chunk(text, 3900);
-  const [at, setAt] = useState(0);
+  const [at, setAt] = useSaved("section:" + id, 0);
   const [asking, setAsking] = useState(false);
   const piece = pieces[at] ?? text;
   return (
@@ -66,7 +68,7 @@ export default function StudyPanel({ text, session, t, only, pick, onAsk, onRepl
 }
 
 function NotesOut({ initial, t }: { initial: string; t: T }) {
-  const [text, setText] = useState(initial);
+  const [text, setText] = useSaved("edit:" + textId(initial), initial);
   return (
     <>
       <textarea aria-label={t.notes} value={text} onChange={(e) => setText(e.target.value)} />

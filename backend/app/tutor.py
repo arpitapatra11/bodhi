@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field, StrictBool, ValidationError
 from app.glossary import GlossaryEntry, approved, missing_terms
 from app.llm import LLMClient, LLMOutputError
 from app.pairs import DEVANAGARI
-from app.prompts import DATA_RULE, _json, _terms
+from app.prompts import DATA_RULE, TONE, _json, _terms
 
 Style = Literal["hinglish", "en", "hi"]
 STYLES = {"hinglish": "Hinglish in Roman script, never Devanagari", "en": "simple English",
@@ -67,13 +67,13 @@ def _call(llm: LLMClient, model: type[BaseModel], system: str, user: str):
 
 def _say(style: Style) -> str:
     return (f" Write in {STYLES[style]}. Keep English technical terms in English. "
-            "College level, at most 80 words. Never call the student weak or bad.")
+            "At most 80 words." + TONE)
 
 
 def explain_sentence(llm: LLMClient, passage: str, sentence: str, mode: str, style: Style,
                      glossary: list[GlossaryEntry]) -> Help:
     system = (MODES[mode] + _say(style) + " Keys: text, tip (one common mix-up, or empty), "
-              "terms (technical terms copied from the sentence), unsure.")
+              "terms (technical terms copied from the sentence), unsure. The tip is a statement, not a question.")
     user = _json(passage=passage, sentence=sentence, glossary=_terms(glossary))
     for _ in range(2):
         out = _call(llm, Help, system, user)
@@ -98,7 +98,8 @@ def explain_word(llm: LLMClient, sentence: str, term: str, style: Style,
 
 def answer_doubt(llm: LLMClient, passage: str, sentence: str, question: str, style: Style,
                  history: list[str]) -> Answer:
-    system = ("Answer the student's doubt." + _say(style) + ' source is "passage" if the passage supports the '
+    system = ("Answer the student's doubt. Address the exact confusion; if it was asked before in earlier, "
+              "explain it a different way." + _say(style) + ' source is "passage" if the passage supports the '
               'answer, otherwise "additional". unsure means you doubt the answer. Keys: text, source, unsure.')
     return _call(llm, Answer, system, _json(passage=passage, sentence=sentence, question=question,
                                             earlier=history[-6:]))
@@ -111,6 +112,7 @@ def express(llm: LLMClient, passage: str, sentence: str, attempt: str, style: St
     system = ("Check the student's attempt to state the idea of the sentence. It may be Hindi, Hinglish or "
               "English, and short answers or formulas can be right." + _say(style) +
               ' status: "needs_more" if there is no idea yet, "needs_correction" if something is wrong, else "ok". '
+              "Never praise a wrong idea; name the exact error plainly. Judge the idea before the grammar. "
               "Keys: status, starter (only for needs_more), kept_ideas (what the student got right), "
               "key_terms_used (technical terms in the attempt), missing_points, incorrect_points.")
     out = _call(llm, Feedback, system, _json(passage=passage, sentence=sentence, attempt=attempt))
@@ -129,7 +131,7 @@ def chat(llm: LLMClient, question: str, style: Style, history: list[str]) -> Rep
     system = (f"You are a friendly tutor for a college student. Answer the question clearly and accurately, with "
               f"one example where it helps. Write in {STYLES[style]}. Keep English technical terms in English. "
               "Plain text without markdown, at most 250 words. earlier is the conversation so far. "
-              "Reply with one JSON object with the key text.")
+              "Reply with one JSON object with the key text." + TONE)
     try:
         return Reply.model_validate(llm.generate_json(system, _json(question=question, earlier=history)).data)
     except ValidationError as e:
